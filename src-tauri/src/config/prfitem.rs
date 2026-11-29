@@ -354,7 +354,7 @@ impl PrfItem {
                     .ok()?
                     .checked_mul(60)
             })
-            .or(cfg!(windows).then_some(crate::constants::profile::WINDOWS_DEFAULT_UPDATE_INTERVAL));
+            .or_else(|| cfg!(windows).then_some(crate::constants::profile::WINDOWS_DEFAULT_UPDATE_INTERVAL));
 
         let home = header
             .get("profile-web-page-url")
