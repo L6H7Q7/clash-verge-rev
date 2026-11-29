@@ -49,8 +49,14 @@ pub mod timing {
 }
 
 pub mod profile {
-    /// Floor, in minutes, for how often a profile may auto-update (24 hours).
-    pub const MIN_UPDATE_INTERVAL: u64 = 1440;
+    pub const WINDOWS_DEFAULT_UPDATE_INTERVAL: u64 = 6 * 60;
+
+    /// Floor used for legacy profile migration and warnings about frequent updates.
+    pub const MIN_UPDATE_INTERVAL: u64 = if cfg!(windows) {
+        WINDOWS_DEFAULT_UPDATE_INTERVAL
+    } else {
+        24 * 60
+    };
 }
 
 pub mod files {

@@ -137,7 +137,7 @@
         "saveFailed": "保存订阅失败"
       },
       "warnings": {
-        "frequentUpdate": "间隔过短会频繁触发内核重载并中断现有连接，建议使用默认值 {{minutes}} 分钟（24 小时）"
+        "frequentUpdate": "间隔过短会频繁触发内核重载并中断现有连接，建议使用默认值 {{minutes}} 分钟（{{hours}} 小时）"
       },
       "feedback": {
         "notifications": {

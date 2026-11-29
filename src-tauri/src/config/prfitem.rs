@@ -344,16 +344,17 @@ impl PrfItem {
                 Some(crate::utils::help::get_last_part_and_decode(url.as_str()).unwrap_or_else(|| "Remote File".into()))
             }
         };
-        let update_interval = match update_interval {
-            Some(val) => Some(val),
-            None => match header.get("profile-update-interval") {
-                Some(value) => match value.to_str().unwrap_or("").parse::<u64>() {
-                    Ok(val) => Some(val * 60), // hour -> min
-                    Err(_) => None,
-                },
-                None => cfg!(target_os = "windows").then_some(360),
-            },
-        };
+        let update_interval = update_interval
+            .or_else(|| {
+                header
+                    .get("profile-update-interval")?
+                    .to_str()
+                    .ok()?
+                    .parse::<u64>()
+                    .ok()?
+                    .checked_mul(60)
+            })
+            .or(cfg!(windows).then_some(crate::constants::profile::WINDOWS_DEFAULT_UPDATE_INTERVAL));
 
         let home = header
             .get("profile-web-page-url")

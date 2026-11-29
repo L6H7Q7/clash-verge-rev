@@ -1,19 +1,9 @@
-import { ChevronRightRounded } from '@mui/icons-material'
-import {
-  Button,
-  Checkbox,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  ListItemButton,
-  ListItemText,
-  MenuItem,
-  Select,
-} from '@mui/material'
+import { LocationOnOutlined } from '@mui/icons-material'
+import { Checkbox, ListItemText, MenuItem, Select } from '@mui/material'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { EnhancedCard } from '@/components/home/enhanced-card'
 import { useVerge } from '@/hooks/use-verge'
 import { showNotice } from '@/services/notice-service'
 
@@ -47,7 +37,11 @@ const useRegionLabels = () => {
   }
 }
 
-export const RegionPreferencesEditor = () => {
+export const RegionPreferencesEditor = ({
+  fullWidth = false,
+}: {
+  fullWidth?: boolean
+}) => {
   const { t } = useTranslation()
   const labels = useRegionLabels()
   const { verge, patchVerge } = useVerge()
@@ -57,13 +51,14 @@ export const RegionPreferencesEditor = () => {
     <Select<string[]>
       multiple
       size="small"
+      fullWidth={fullWidth}
       value={visibleRegions}
       disabled={savingRegions !== null}
       displayEmpty
       inputProps={{
         'aria-label': t('settings.sections.system.fields.preferredRegions'),
       }}
-      sx={{ minWidth: 135, maxWidth: '50%' }}
+      sx={fullWidth ? { minWidth: 0 } : { minWidth: 135, maxWidth: '50%' }}
       renderValue={labels.summary}
       onChange={(event) => {
         const regions = event.target.value
@@ -84,37 +79,14 @@ export const RegionPreferencesEditor = () => {
   )
 }
 
-export const RegionPreferencesEntry = () => {
+export const RegionPreferencesCard = () => {
   const { t } = useTranslation()
-  const { verge } = useVerge()
-  const labels = useRegionLabels()
-  const [open, setOpen] = useState(false)
-  const title = t('settings.sections.system.fields.preferredRegions')
   return (
-    <>
-      <ListItemButton onClick={() => setOpen(true)}>
-        <ListItemText
-          primary={title}
-          secondary={labels.summary(verge?.preferred_regions ?? [])}
-        />
-        <ChevronRightRounded />
-      </ListItemButton>
-      <Dialog
-        open={open}
-        onClose={() => setOpen(false)}
-        maxWidth="xs"
-        fullWidth
-      >
-        <DialogTitle>{title}</DialogTitle>
-        <DialogContent>
-          <RegionPreferencesEditor />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setOpen(false)}>
-            {t('shared.actions.close')}
-          </Button>
-        </DialogActions>
-      </Dialog>
-    </>
+    <EnhancedCard
+      title={t('settings.sections.system.fields.preferredRegions')}
+      icon={<LocationOnOutlined />}
+    >
+      <RegionPreferencesEditor fullWidth />
+    </EnhancedCard>
   )
 }

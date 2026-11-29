@@ -137,7 +137,7 @@
         "saveFailed": "Gagal menyimpan profil"
       },
       "warnings": {
-        "frequentUpdate": "Interval yang singkat membuat inti dimuat ulang sesering itu dan memutus koneksi yang aktif. Disarankan {{minutes}} menit (24 jam)."
+        "frequentUpdate": "Interval yang singkat membuat inti dimuat ulang sesering itu dan memutus koneksi yang aktif. Disarankan {{minutes}} menit ({{hours}} jam)."
       },
       "feedback": {
         "notifications": {

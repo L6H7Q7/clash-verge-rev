@@ -137,7 +137,7 @@
         "saveFailed": "Abonnement konnte nicht gespeichert werden"
       },
       "warnings": {
-        "frequentUpdate": "Ein kurzes Intervall lädt den Kern entsprechend häufig neu und trennt bestehende Verbindungen. Empfohlen werden {{minutes}} Minuten (24 Stunden)."
+        "frequentUpdate": "Ein kurzes Intervall lädt den Kern entsprechend häufig neu und trennt bestehende Verbindungen. Empfohlen werden {{minutes}} Minuten ({{hours}} Stunden)."
       },
       "feedback": {
         "notifications": {

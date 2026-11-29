@@ -137,7 +137,7 @@
         "saveFailed": "Falha ao salvar o perfil"
       },
       "warnings": {
-        "frequentUpdate": "Um intervalo curto recarrega o núcleo com essa frequência e derruba as conexões existentes. Recomendados: {{minutes}} minutos (24 horas)."
+        "frequentUpdate": "Um intervalo curto recarrega o núcleo com essa frequência e derruba as conexões existentes. Recomendados: {{minutes}} minutos ({{hours}} horas)."
       },
       "feedback": {
         "notifications": {

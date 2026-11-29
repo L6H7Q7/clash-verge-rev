@@ -1135,12 +1135,15 @@ mod tests {
 
     #[test]
     fn raising_intervals_only_touches_those_scheduled_too_often() {
+        let floor = crate::constants::profile::MIN_UPDATE_INTERVAL;
+        #[cfg(windows)]
+        assert_eq!(floor, 360);
         let mut profiles = IProfiles {
             current: None,
             items: Some(vec![
                 interval_item("too-often", Some(60)),
-                interval_item("just-under", Some(1439)),
-                interval_item("at-floor", Some(1440)),
+                interval_item("just-under", Some(floor - 1)),
+                interval_item("at-floor", Some(floor)),
                 interval_item("relaxed", Some(4320)),
                 // raising these would switch auto-update on
                 interval_item("disabled-by-zero", Some(0)),
@@ -1153,7 +1156,7 @@ mod tests {
             ]),
         };
 
-        assert_eq!(profiles.raise_short_update_intervals(1440), 2);
+        assert_eq!(profiles.raise_short_update_intervals(floor), 2);
 
         let intervals: Vec<Option<u64>> = profiles
             .items
@@ -1163,11 +1166,11 @@ mod tests {
             .collect();
         assert_eq!(
             intervals,
-            vec![Some(1440), Some(1440), Some(1440), Some(4320), Some(0), None, None]
+            vec![Some(floor), Some(floor), Some(floor), Some(4320), Some(0), None, None]
         );
 
         assert_eq!(
-            profiles.raise_short_update_intervals(1440),
+            profiles.raise_short_update_intervals(floor),
             0,
             "a second pass must be a no-op, so re-running the migration cannot churn the file"
         );

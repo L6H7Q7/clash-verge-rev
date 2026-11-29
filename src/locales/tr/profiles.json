@@ -137,7 +137,7 @@
         "saveFailed": "Profil kaydedilemedi"
       },
       "warnings": {
-        "frequentUpdate": "Kısa bir aralık çekirdeği o sıklıkta yeniden yükler ve mevcut bağlantıları koparır. {{minutes}} dakika (24 saat) önerilir."
+        "frequentUpdate": "Kısa bir aralık çekirdeği o sıklıkta yeniden yükler ve mevcut bağlantıları koparır. {{minutes}} dakika ({{hours}} saat) önerilir."
       },
       "feedback": {
         "notifications": {

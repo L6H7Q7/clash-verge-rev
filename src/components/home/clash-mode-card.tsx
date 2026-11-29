@@ -3,7 +3,7 @@ import {
   LanguageRounded,
   MultipleStopRounded,
 } from '@mui/icons-material'
-import { Box, MenuItem, Paper, Select, Stack, Typography } from '@mui/material'
+import { Box, Paper, Stack, Typography } from '@mui/material'
 import { useLockFn } from 'ahooks'
 import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -56,7 +56,7 @@ const MODE_ICONS: Record<ClashMode, ReactNode> = {
   direct: <DirectionsRounded fontSize="small" />,
 }
 
-export const ClashModeCard = ({ compact = false }: { compact?: boolean }) => {
+export const ClashModeCard = () => {
   const { t } = useTranslation()
   const { clashConfig } = useClashConfigData()
   const { isCoreDataPending } = useCoreDataStatus()
@@ -108,29 +108,6 @@ export const ClashModeCard = ({ compact = false }: { compact?: boolean }) => {
     await Promise.allSettled([refreshClashConfig(), refetchBackendMode()])
     setOptimisticMode(null)
   })
-
-  if (compact) {
-    return (
-      <Select<ClashMode>
-        fullWidth
-        value={currentMode ?? ''}
-        displayEmpty
-        inputProps={{ 'aria-label': t('home.page.cards.proxyMode') }}
-        renderValue={(mode) => (mode ? t(MODE_META[mode].label) : '—')}
-        onChange={(event) => {
-          const mode = event.target.value
-          if (isClashMode(mode)) void onChangeMode(mode)
-        }}
-        sx={{ height: '100%', minHeight: 72 }}
-      >
-        {CLASH_MODES.map((mode) => (
-          <MenuItem key={mode} value={mode}>
-            {t(MODE_META[mode].label)}
-          </MenuItem>
-        ))}
-      </Select>
-    )
-  }
 
   const buttonStyles = (mode: ClashMode) => ({
     cursor: 'pointer',
