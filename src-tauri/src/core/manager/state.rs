@@ -158,8 +158,12 @@ impl CoreManager {
         }
     }
 
-    #[tracing::instrument(skip_all, level = "info", fields(pid = tracing::field::Empty))]
     pub(super) async fn start_core_by_sidecar(&self) -> Result<()> {
+        self.start_core_by_sidecar_with_tun_deferred(false).await
+    }
+
+    #[tracing::instrument(skip_all, level = "info", fields(pid = tracing::field::Empty))]
+    pub(super) async fn start_core_by_sidecar_with_tun_deferred(&self, _defer_tun: bool) -> Result<()> {
         self.wait_for_sidecar_exit().await?;
         let execution = clash_verge_service_ipc::execution::reserve_sidecar()
             .await
@@ -172,7 +176,7 @@ impl CoreManager {
             .mihomo()
             .update_socket_path(dirs::path_to_str(&sidecar_ipc)?.to_owned())?;
         #[cfg(target_os = "windows")]
-        let config_file = if crate::core::runstate::RUN_STATE.state().is_admin {
+        let config_file = if !_defer_tun && crate::core::runstate::RUN_STATE.state().is_admin {
             Config::generate_file().await?
         } else {
             // Reconciliation persists the preference later; the first spawn must already have TUN off.
@@ -348,8 +352,20 @@ impl CoreManager {
     }
 
     pub(super) async fn start_core_by_service(&self) -> Result<()> {
+        self.start_core_by_service_with_tun_deferred(false).await
+    }
+
+    pub(super) async fn start_core_by_service_with_tun_deferred(&self, _defer_tun: bool) -> Result<()> {
         self.core_starting();
         let service_ipc = dirs::ipc_path()?;
+        #[cfg(target_os = "windows")]
+        let config_file = if _defer_tun {
+            let yaml = sidecar_config_without_tun(&Config::runtime_config_yaml().await?)?;
+            Config::write_runtime_file(&yaml).await?
+        } else {
+            Config::generate_file().await?
+        };
+        #[cfg(not(target_os = "windows"))]
         let config_file = Config::generate_file().await?;
         handle::Handle::app_handle()
             .mihomo()

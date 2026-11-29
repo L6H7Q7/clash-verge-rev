@@ -80,6 +80,10 @@ pub struct IVerge {
     pub enable_tun_mode: Option<bool>,
 
     pub enable_auto_launch: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_profile_before_connect: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preferred_regions: Option<Vec<std::string::String>>,
 
     pub enable_silent_start: Option<bool>,
 
@@ -467,6 +471,8 @@ impl IVerge {
 
         patch!(enable_tun_mode);
         patch!(enable_auto_launch);
+        patch!(update_profile_before_connect);
+        patch!(preferred_regions);
         patch!(enable_silent_start);
         patch!(enable_hover_jump_navigator);
         patch!(hover_jump_navigator_delay);

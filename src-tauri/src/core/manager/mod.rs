@@ -1,6 +1,8 @@
 mod config;
 pub(crate) use config::ConfigUpdateGuard;
 mod lifecycle;
+#[cfg(target_os = "windows")]
+mod region_selection;
 mod state;
 
 use anyhow::Result;
@@ -295,7 +297,7 @@ impl CoreManager {
                 std::time::Duration::ZERO,
             ),
             |retries| async move {
-                match self.start_core().await {
+                match self.start_core_on_launch().await {
                     Ok(()) => {
                         crate::config::Config::notify_startup_mixed_port_fallback();
                         Ok(!matches!(*self.get_running_mode(), RunningMode::NotRunning))

@@ -1379,7 +1379,10 @@ export interface TranslationResources {
         system: {
           fields: {
             autoLaunch: string
+            noPreferredRegions: string
+            preferredRegions: string
             silentStart: string
+            updateProfileBeforeConnect: string
           }
           notifications: {
             tunMode: {
@@ -1393,7 +1396,9 @@ export interface TranslationResources {
             tunMode: string
           }
           tooltips: {
+            preferredRegions: string
             silentStart: string
+            updateProfileBeforeConnect: string
           }
         }
       }
@@ -1589,6 +1594,7 @@ export interface TranslationResources {
           noDisney: string
           originalsOnly: string
           pending: string
+          risky: string
           unsupportedRegion: string
           yes: string
         }

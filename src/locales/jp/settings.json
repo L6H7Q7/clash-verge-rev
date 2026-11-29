@@ -16,9 +16,14 @@
         "systemProxy": "システムプロキシ"
       },
       "tooltips": {
+        "preferredRegions": "Select regions in priority order for startup with system proxy or TUN.",
+        "updateProfileBeforeConnect": "When system proxy or TUN is enabled at startup, refresh the active subscription first. If the update fails, use its cached configuration.",
         "silentStart": "アプリケーションを起動すると、バックグラウンドモードで実行され、アプリケーションパネルは表示されません。"
       },
       "fields": {
+        "preferredRegions": "Region Preferences",
+        "noPreferredRegions": "None selected",
+        "updateProfileBeforeConnect": "Update Subscription Before Connecting",
         "autoLaunch": "自動起動",
         "silentStart": "サイレント起動"
       },

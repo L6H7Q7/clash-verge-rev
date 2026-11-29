@@ -199,6 +199,44 @@ async fn perform_profile_update(
     bail!(last_err)
 }
 
+#[cfg(target_os = "windows")]
+pub(crate) async fn refresh_current_profile_before_connect() -> Result<()> {
+    let verge = Config::verge().await.latest_arc();
+    if !verge.update_profile_before_connect.unwrap_or_default()
+        || !(verge.enable_system_proxy.unwrap_or_default() || verge.enable_tun_mode.unwrap_or_default())
+    {
+        return Ok(());
+    }
+
+    let Some(uid) = Config::profiles().await.latest_arc().current.clone() else {
+        return Ok(());
+    };
+    let Some((url, options)) = should_update_profile(&uid, false).await? else {
+        return Ok(());
+    };
+
+    let original = options.unwrap_or_default();
+    let mut options = original.clone();
+    // The application's proxy listener does not exist until the core starts.
+    options.self_proxy = Some(false);
+    options.timeout_seconds = Some(options.timeout_seconds.unwrap_or(8).min(8));
+    let mut item = PrfItem::from_url(&url, None, None, Some(&options))
+        .await
+        .map_err(|error| anyhow::anyhow!("{}", mask_err(&format!("{error:#}"))))?;
+    let candidate = item
+        .file_data
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("missing subscription content"))?;
+    Config::validate_startup_profile(candidate)
+        .await
+        .map_err(|error| anyhow::anyhow!("{}", mask_err(&format!("{error:#}"))))?;
+    if let Some(options) = item.option.as_mut() {
+        options.self_proxy = original.self_proxy;
+        options.timeout_seconds = original.timeout_seconds;
+    }
+    profiles_update_item_safe(&uid, &mut item).await
+}
+
 #[tracing::instrument(skip_all, level = "info", fields(uid = %uid, manual = is_mannual_trigger))]
 pub async fn update_profile(uid: &String, option: Option<&PrfOption>, is_mannual_trigger: bool) -> Result<()> {
     let url_opt = should_update_profile(uid, is_mannual_trigger).await?;

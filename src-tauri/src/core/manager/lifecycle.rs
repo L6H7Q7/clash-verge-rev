@@ -352,25 +352,63 @@ impl CoreManager {
         self.core_stopped();
     }
 
-    pub async fn start_core(&self) -> Result<()> {
+    pub(super) async fn start_core_on_launch(&self) -> Result<()> {
         if !self.try_start_config_update() {
             anyhow::bail!("configuration update is already running");
         }
         defer! {
             self.finish_config_update();
         }
-        self.start_core_during_config_update().await
+        self.start_core_during_config_update_with_selection(true).await
     }
 
     pub(crate) async fn start_core_during_config_update(&self) -> Result<()> {
+        self.start_core_during_config_update_with_selection(false).await
+    }
+
+    async fn start_core_during_config_update_with_selection(&self, _app_startup: bool) -> Result<()> {
         let _life = self.lifecycle_lock.lock().await;
+        #[cfg(target_os = "windows")]
+        let defer_tun = if _app_startup {
+            let verge = Config::verge().await.latest_arc();
+            verge.enable_tun_mode.unwrap_or(false)
+                && verge
+                    .preferred_regions
+                    .as_ref()
+                    .is_some_and(|regions| !regions.is_empty())
+        } else {
+            false
+        };
+        #[cfg(not(target_os = "windows"))]
+        let defer_tun = false;
         run_core_start_transition(
-            || self.start_core_inner(),
+            || self.start_core_inner_with_tun_deferred(defer_tun),
             || {
                 !matches!(*self.get_running_mode(), RunningMode::NotRunning)
                     && self.current_core_readiness_generation().is_some()
             },
-            || self.apply_proxy_after_start(),
+            || async {
+                #[cfg(target_os = "windows")]
+                if _app_startup {
+                    clash_verge_logging::logging_error!(
+                        Type::Core,
+                        Box::pin(super::region_selection::select_before_connect()).await
+                    );
+                }
+                #[cfg(target_os = "windows")]
+                if defer_tun
+                    && crate::core::runstate::RUN_STATE.state().tun_capable()
+                    && Config::verge().await.latest_arc().enable_tun_mode.unwrap_or(false)
+                {
+                    let mihomo = Handle::mihomo();
+                    mihomo
+                        .patch_base_config(&serde_json::json!({ "tun": { "enable": true } }))
+                        .await?;
+                    anyhow::ensure!(mihomo.get_base_config().await?.tun.enable, "Mihomo did not enable TUN");
+                    Config::generate_file().await?;
+                }
+                self.apply_proxy_after_start().await
+            },
         )
         .await
     }
@@ -611,8 +649,12 @@ impl CoreManager {
         Ok(())
     }
 
-    #[tracing::instrument(skip_all, level = "info", fields(decision = tracing::field::Empty))]
     async fn start_core_inner(&self) -> Result<()> {
+        self.start_core_inner_with_tun_deferred(false).await
+    }
+
+    #[tracing::instrument(skip_all, level = "info", fields(decision = tracing::field::Empty))]
+    async fn start_core_inner_with_tun_deferred(&self, defer_tun: bool) -> Result<()> {
         if Handle::global().is_exiting() {
             return Ok(());
         }
@@ -633,7 +675,7 @@ impl CoreManager {
             #[cfg(target_os = "macos")]
             crate::utils::resolve::dns::sync_public_dns().await;
             #[cfg(target_os = "windows")]
-            self.try_sidecar_after_service_unavailable().await?;
+            self.try_sidecar_after_service_unavailable(defer_tun).await?;
             return Ok(());
         }
         if Handle::global().is_exiting() {
@@ -646,13 +688,13 @@ impl CoreManager {
                 #[cfg(target_os = "windows")]
                 {
                     run_service_start_with_sidecar_fallback(
-                        || self.start_core_by_service(),
+                        || self.start_core_by_service_with_tun_deferred(defer_tun),
                         || async {
                             clash_verge_service_ipc::execution::check_sidecar_available()
                                 .await
                                 .map_err(super::state::explain_core_occupancy)
                         },
-                        |error| self.start_sidecar_after_service_failure(error),
+                        |error| self.start_sidecar_after_service_failure(error, defer_tun),
                         |reason| {
                             crate::core::runstate::RUN_STATE
                                 .observe(crate::core::runstate::ServiceHealth::Unavailable(reason));
@@ -663,7 +705,7 @@ impl CoreManager {
                 #[cfg(not(target_os = "windows"))]
                 self.start_core_by_service().await
             }
-            StartupDecision::Sidecar => self.start_core_by_sidecar().await,
+            StartupDecision::Sidecar => self.start_core_by_sidecar_with_tun_deferred(defer_tun).await,
             StartupDecision::Wait => Ok(()),
         };
 
@@ -684,7 +726,7 @@ impl CoreManager {
     }
 
     #[cfg(target_os = "windows")]
-    async fn try_sidecar_after_service_unavailable(&self) -> Result<()> {
+    async fn try_sidecar_after_service_unavailable(&self, defer_tun: bool) -> Result<()> {
         use crate::core::runstate::{RUN_STATE, ServiceHealth};
 
         let state = RUN_STATE.state();
@@ -707,11 +749,12 @@ impl CoreManager {
             );
             return Ok(());
         }
-        self.start_sidecar_after_service_failure(anyhow::anyhow!(reason)).await
+        self.start_sidecar_after_service_failure(anyhow::anyhow!(reason), defer_tun)
+            .await
     }
 
     #[cfg(target_os = "windows")]
-    async fn start_sidecar_after_service_failure(&self, error: anyhow::Error) -> Result<()> {
+    async fn start_sidecar_after_service_failure(&self, error: anyhow::Error, defer_tun: bool) -> Result<()> {
         use crate::core::runstate::RUN_STATE;
 
         if Handle::global().is_exiting() {
@@ -720,7 +763,7 @@ impl CoreManager {
         let reason = format!("{error:#}");
         RUN_STATE.allow_sidecar_after_service_refusal(reason.clone())?;
         logging!(warn, Type::Core, "Starting Sidecar with Service unavailable: {reason}");
-        let result = self.start_core_by_sidecar().await;
+        let result = self.start_core_by_sidecar_with_tun_deferred(defer_tun).await;
         if result.is_err() {
             SERVICE_MANAGER.withdraw_sidecar_allowance();
             self.rollback_failed_start().await;

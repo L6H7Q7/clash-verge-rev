@@ -351,7 +351,7 @@ impl PrfItem {
                     Ok(val) => Some(val * 60), // hour -> min
                     Err(_) => None,
                 },
-                None => None,
+                None => cfg!(target_os = "windows").then_some(360),
             },
         };
 

@@ -16,9 +16,14 @@
         "systemProxy": "系統代理"
       },
       "tooltips": {
+        "preferredRegions": "Select regions in priority order for startup with system proxy or TUN.",
+        "updateProfileBeforeConnect": "When system proxy or TUN is enabled at startup, refresh the active subscription first. If the update fails, use its cached configuration.",
         "silentStart": "程序啟動時以後台模式執行，不顯示程序面板"
       },
       "fields": {
+        "preferredRegions": "Region Preferences",
+        "noPreferredRegions": "None selected",
+        "updateProfileBeforeConnect": "Update Subscription Before Connecting",
         "autoLaunch": "開機自啟",
         "silentStart": "靜默啟動"
       },

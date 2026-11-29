@@ -164,16 +164,19 @@ async fn get_config_values(profile_uid: &str) -> ConfigValues {
 }
 
 #[allow(clippy::cognitive_complexity)]
-async fn collect_profile_items(profiles: &IProfiles) -> Result<ProfileItems> {
+async fn collect_profile_items(profiles: &IProfiles, current_mapping: Option<Mapping>) -> Result<ProfileItems> {
     let current_profile_uid = match profiles.current.clone() {
         Some(uid) => uid,
         None => return Ok(ProfileItems::default()),
     };
 
-    let current = profiles
-        .current_mapping()
-        .await
-        .with_context(|| format!("failed to read current profile \"{current_profile_uid}\""))?;
+    let current = match current_mapping {
+        Some(mapping) => mapping,
+        None => profiles
+            .current_mapping()
+            .await
+            .with_context(|| format!("failed to read current profile \"{current_profile_uid}\""))?,
+    };
 
     let current_item = match profiles.get_item(&current_profile_uid) {
         Ok(item) => item,
@@ -874,6 +877,7 @@ async fn apply_dns_settings(config: Mapping, enable_dns_settings: bool) -> (Mapp
 /// Returns the enhanced profile, its original keys, script logs, and DNS override decision.
 pub async fn enhance(
     profiles: &IProfiles,
+    current_mapping: Option<Mapping>,
 ) -> Result<(Mapping, HashSet<String>, HashMap<String, ResultLog>, DnsOverrideState)> {
     let profile_uid = profiles.current.as_deref().unwrap_or_default();
     let cfg_vals = get_config_values(profile_uid).await;
@@ -893,7 +897,7 @@ pub async fn enhance(
         tproxy_enabled,
     } = cfg_vals;
 
-    let profile = collect_profile_items(profiles).await?;
+    let profile = collect_profile_items(profiles, current_mapping).await?;
     let dns_override = DnsOverrideState::new(
         profile_uid,
         dns_override_source(profile_uid, &profile.config)?,

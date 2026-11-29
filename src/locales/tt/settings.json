@@ -16,9 +16,14 @@
         "systemProxy": "Системалы прокси"
       },
       "tooltips": {
+        "preferredRegions": "Select regions in priority order for startup with system proxy or TUN.",
+        "updateProfileBeforeConnect": "When system proxy or TUN is enabled at startup, refresh the active subscription first. If the update fails, use its cached configuration.",
         "silentStart": "Программаны фоновый режимда, тәрәзәсез эшләтеп җибәрү"
       },
       "fields": {
+        "preferredRegions": "Region Preferences",
+        "noPreferredRegions": "None selected",
+        "updateProfileBeforeConnect": "Update Subscription Before Connecting",
         "autoLaunch": "Автоматик башлау",
         "silentStart": "Тын башлау"
       },
