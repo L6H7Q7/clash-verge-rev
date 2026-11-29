@@ -26,7 +26,14 @@ static REGION_PATTERNS: LazyLock<regex::RegexSet> = LazyLock::new(|| {
     regex::RegexSetBuilder::new(REGIONS.iter().map(|(_, pattern)| *pattern))
         .case_insensitive(true)
         .build()
-        .expect("valid region patterns")
+        .unwrap_or_else(|error| {
+            clash_verge_logging::logging!(
+                error,
+                clash_verge_logging::Type::Core,
+                "Could not compile region patterns: {error}"
+            );
+            regex::RegexSet::empty()
+        })
 });
 
 fn rank(name: &str, preferences: &[String]) -> usize {
@@ -206,15 +213,13 @@ mod tests {
     }
 
     #[test]
-    fn rule_mode_uses_only_the_default_group() {
+    fn rule_mode_uses_only_the_default_group() -> anyhow::Result<()> {
         let yaml = "mode: rule\nrules:\n  - DOMAIN,example.com,DIRECT\n  - MATCH,Default\n";
-        let config = serde_yaml_ng::from_str(yaml).unwrap();
+        let config = serde_yaml_ng::from_str(yaml)?;
         assert_eq!(default_group(&config, None), Some("Default"));
         assert_eq!(default_group(&config, Some("global")), Some("GLOBAL"));
         assert_eq!(default_group(&config, Some("direct")), None);
-        assert_eq!(
-            default_group(&serde_yaml_ng::from_str("mode: direct").unwrap(), None),
-            None
-        );
+        assert_eq!(default_group(&serde_yaml_ng::from_str("mode: direct")?, None), None);
+        Ok(())
     }
 }
