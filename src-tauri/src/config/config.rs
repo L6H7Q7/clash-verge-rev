@@ -256,8 +256,10 @@ impl Config {
     }
 
     #[cfg(target_os = "windows")]
-    pub(crate) async fn validate_startup_profile(candidate: &str) -> Result<()> {
-        let profiles = Self::profiles().await.latest_arc();
+    pub(crate) async fn validate_profile_candidate(uid: &str, candidate: &str) -> Result<()> {
+        let mut profiles = (*Self::profiles().await.latest_arc()).clone();
+        profiles.get_item(uid)?;
+        profiles.current = Some(uid.into());
         let mapping = serde_yaml_ng::from_str(candidate)?;
         let (mut config, _, _, _) = enhance::enhance(&profiles, Some(mapping)).await?;
         resolve_provider_path_conflicts(&mut config, &dirs::app_home_dir()?)?;
@@ -266,10 +268,7 @@ impl Config {
         let outcome = CoreConfigValidator::global()
             .validate_config_outcome_with(&yaml)
             .await?;
-        anyhow::ensure!(
-            outcome.is_valid(),
-            "startup subscription configuration failed validation"
-        );
+        anyhow::ensure!(outcome.is_valid(), "subscription configuration failed validation");
         Ok(())
     }
 

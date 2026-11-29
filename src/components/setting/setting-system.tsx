@@ -105,6 +105,32 @@ const SettingSystem = ({ onError }: Props) => {
         </SettingItem>
       )}
 
+      {OS === 'windows' &&
+        (
+          [
+            [
+              'auto_connect_at_launch',
+              'settings.sections.system.fields.autoConnectAtLaunch',
+            ],
+            [
+              'restore_proxy_on_crash',
+              'settings.sections.system.fields.restoreProxyOnCrash',
+            ],
+          ] as const
+        ).map(([field, label]) => (
+          <SettingItem key={field} label={t(label)}>
+            <GuardState
+              value={verge?.[field] ?? false}
+              valueProps="checked"
+              onCatch={onError}
+              onFormat={onSwitchFormat}
+              onGuard={(enabled) => patchVerge({ [field]: enabled })}
+            >
+              <Switch edge="end" />
+            </GuardState>
+          </SettingItem>
+        ))}
+
       {OS === 'windows' && (
         <SettingItem
           label={t('settings.sections.system.fields.preferredRegions')}

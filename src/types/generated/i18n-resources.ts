@@ -1380,9 +1380,11 @@ export interface TranslationResources {
         }
         system: {
           fields: {
+            autoConnectAtLaunch: string
             autoLaunch: string
             noPreferredRegions: string
             preferredRegions: string
+            restoreProxyOnCrash: string
             silentStart: string
             updateProfileBeforeConnect: string
           }

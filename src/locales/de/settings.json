@@ -21,6 +21,8 @@
         "silentStart": "Die Anwendung wird im Hintergrund gestartet, ohne dass das Programmfenster angezeigt wird."
       },
       "fields": {
+        "autoConnectAtLaunch": "Connect When the App Opens",
+        "restoreProxyOnCrash": "Restore System Proxy After a Crash",
         "preferredRegions": "Region Preferences",
         "noPreferredRegions": "None selected",
         "updateProfileBeforeConnect": "Update Subscription Before Connecting",

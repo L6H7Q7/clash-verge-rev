@@ -88,6 +88,55 @@ fn active_node_name<'a>(proxies: &'a Proxies, mut name: &'a str) -> Option<&'a s
     None
 }
 
+fn collect_candidates<'a>(
+    proxies: &'a Proxies,
+    root: &'a str,
+    selected: &[crate::config::PrfSelected],
+) -> std::collections::BTreeMap<&'a str, Vec<(&'a str, &'a str)>> {
+    use std::collections::{BTreeMap, HashSet};
+    let mut candidates = BTreeMap::new();
+    let mut visited = HashSet::new();
+    let mut pending = vec![(root, Vec::new())];
+    while let Some((name, path)) = pending.pop() {
+        if !visited.insert(name) {
+            continue;
+        }
+        let Some(proxy) = proxies.proxies.get(name) else {
+            continue;
+        };
+        let Some(members) = proxy.all.as_deref() else {
+            if !path.is_empty() && active_node_name(proxies, name).is_some() {
+                candidates.entry(name).or_insert(path);
+            }
+            continue;
+        };
+        if !matches!(
+            proxy.proxy_type,
+            ProxyType::Selector | ProxyType::URLTest | ProxyType::Fallback
+        ) {
+            continue;
+        }
+        let manual = selected.iter().find_map(|entry| {
+            if entry.name.as_deref() != Some(name) {
+                return None;
+            }
+            let node = entry.now.as_deref()?;
+            members.iter().find(|member| member.as_str() == node)
+        });
+        for member in members.iter().rev() {
+            if manual.is_some_and(|manual| manual != member) {
+                continue;
+            }
+            let mut next_path = path.clone();
+            if manual.is_none() {
+                next_path.push((name, member.as_str()));
+            }
+            pending.push((member.as_str(), next_path));
+        }
+    }
+    candidates
+}
+
 pub(crate) fn region_code(name: &str) -> Option<&'static str> {
     REGION_PATTERNS
         .matches(name)
@@ -129,9 +178,6 @@ pub(crate) async fn select_before_connect(require_active_proxy: bool) -> Result<
     }) else {
         return Ok(());
     };
-    let Some(members) = group.all.as_deref() else {
-        return Ok(());
-    };
     let profiles = Config::profiles().await.latest_arc();
     let current = profiles.current.clone();
     let selected = profiles
@@ -140,16 +186,6 @@ pub(crate) async fn select_before_connect(require_active_proxy: bool) -> Result<
         .and_then(|uid| profiles.get_item(uid).ok())
         .and_then(|item| item.selected.as_deref())
         .unwrap_or_default();
-    if selected.iter().any(|entry| {
-        entry.name.as_deref() == Some(group_name)
-            && entry
-                .now
-                .as_deref()
-                .is_some_and(|node| members.iter().any(|member| member == node))
-    }) {
-        return Ok(());
-    }
-
     let test_url = group
         .test_url
         .as_deref()
@@ -159,11 +195,12 @@ pub(crate) async fn select_before_connect(require_active_proxy: bool) -> Result<
         .unwrap_or("https://www.gstatic.com/generate_204");
 
     let test_url = test_url.to_owned();
-    let candidates: Vec<_> = members
-        .iter()
-        .filter_map(|member| Some((member.clone(), rank(active_node_name(&proxies, member)?, preferences))))
+    let candidates = collect_candidates(&proxies, group_name, selected);
+    let scores: Vec<_> = candidates
+        .keys()
+        .map(|name| ((*name).to_owned(), rank(name, preferences)))
         .collect();
-    let best = stream::iter(candidates)
+    let best = stream::iter(scores)
         .map(|(member, region)| {
             let test_url = test_url.clone();
             async move {
@@ -192,8 +229,11 @@ pub(crate) async fn select_before_connect(require_active_proxy: bool) -> Result<
                 .and_then(|item| item.selected.as_deref())
                 .unwrap_or_default()
                 == selected
+            && let Some(path) = candidates.get(member.as_str())
         {
-            mihomo.select_node_for_group(group_name, &member).await?;
+            for (group, node) in path.iter().rev() {
+                mihomo.select_node_for_group(group, node).await?;
+            }
         }
     }
     Ok(())
@@ -210,6 +250,32 @@ mod tests {
         assert_eq!(rank("🇺🇸 美国 03", &order), 1);
         assert_eq!(rank("Singapore 01", &order), 2);
         assert_eq!(rank("Bonus 01", &order), 2);
+    }
+
+    #[test]
+    fn nested_groups_expand_candidates_and_keep_manual_routes() -> anyhow::Result<()> {
+        let proxies = serde_json::from_value(serde_json::json!({
+            "proxies": {
+                "Default": { "type": "Selector", "all": ["Nested", "US"] },
+                "Nested": { "type": "URLTest", "all": ["Default", "Japan", "France"] },
+                "Japan": { "type": "Http" },
+                "France": { "type": "Http" },
+                "US": { "type": "Http" }
+            }
+        }))?;
+        let nodes = super::collect_candidates(&proxies, "Default", &[]);
+        assert_eq!(
+            nodes.get("Japan"),
+            Some(&vec![("Default", "Nested"), ("Nested", "Japan")])
+        );
+        let selected = [crate::config::PrfSelected {
+            name: Some("Nested".into()),
+            now: Some("France".into()),
+        }];
+        let nodes = super::collect_candidates(&proxies, "Default", &selected);
+        assert!(!nodes.contains_key("Japan"));
+        assert_eq!(nodes.get("France"), Some(&vec![("Default", "Nested")]));
+        Ok(())
     }
 
     #[test]

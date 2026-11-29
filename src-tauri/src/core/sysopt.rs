@@ -150,6 +150,7 @@ where
 }
 
 /// Return the first failure after logging every attempted write.
+#[cfg(any(test, not(windows)))]
 fn first_failure<const N: usize>(attempts: [(&'static str, Result<()>); N]) -> Result<()> {
     let mut first: Option<anyhow::Error> = None;
     for (what, outcome) in attempts {
@@ -163,6 +164,7 @@ fn first_failure<const N: usize>(attempts: [(&'static str, Result<()>); N]) -> R
 }
 
 /// Attempt to disable both proxy kinds even if the first fails.
+#[cfg(any(test, not(windows)))]
 fn disable_both<Global, Pac>(disable_global: Global, disable_pac: Pac) -> Result<()>
 where
     Global: FnOnce() -> Result<()>,
@@ -191,6 +193,7 @@ fn skip_without_network_service(enabling: bool, outcome: sysproxy::Result<()>) -
 }
 
 /// Force both proxy kinds off, in one blocking hop.
+#[cfg(not(windows))]
 async fn disable_all_proxies(sys: Sysproxy, auto: Autoproxy) -> Result<()> {
     tokio::task::spawn_blocking(move || {
         disable_both(
@@ -373,13 +376,18 @@ impl Sysopt {
         error: anyhow::Error,
         earlier_step_completed: bool,
         guard_was_running: bool,
-        off: (Sysproxy, Autoproxy),
+        _off: (Sysproxy, Autoproxy),
     ) -> anyhow::Error {
         recover_from_failed_write(
             error,
             earlier_step_completed,
             |state| self.recover_guard_after_failure(state, guard_was_running),
-            || disable_all_proxies(off.0, off.1),
+            || async {
+                #[cfg(windows)]
+                return super::proxy_recovery::restore().await;
+                #[cfg(not(windows))]
+                disable_all_proxies(_off.0, _off.1).await
+            },
         )
         .await
     }
@@ -480,6 +488,31 @@ impl Sysopt {
             return Ok(());
         }
 
+        #[cfg(windows)]
+        {
+            if !sys.enable && !auto.enable {
+                return disable_until_the_last_write_is_ours(drained, super::proxy_recovery::restore, || {
+                    self.stop_proxy_guard_locked()
+                })
+                .await;
+            }
+            let proxy_target = if sys.enable {
+                format!("{}:{}", sys.host, sys.port)
+            } else {
+                std::string::String::new()
+            };
+            let pac_target = if auto.enable { auto.url.as_str() } else { "" };
+            if let Err(error) = super::proxy_recovery::prepare(
+                &proxy_target,
+                pac_target,
+                verge.restore_proxy_on_crash.unwrap_or_default(),
+            )
+            .await
+            {
+                self.recover_guard_after_failure(AuthoritativeState::Unchanged, guard_was_running);
+                return Err(error);
+            }
+        }
         let apply_steps = proxy_apply_steps(sys.enable, auto.enable);
 
         // Prepare the disabled state used to compensate a partial write.
@@ -494,6 +527,13 @@ impl Sysopt {
         let applied = tokio::task::spawn_blocking(move || {
             let mut earlier_step_reached_os = false;
             for step in apply_steps {
+                #[cfg(windows)]
+                if match step {
+                    ProxyApplyStep::Sysproxy => !sys.enable,
+                    ProxyApplyStep::Autoproxy => !auto.enable,
+                } {
+                    continue;
+                }
                 let written = match step {
                     ProxyApplyStep::Autoproxy => skip_without_network_service(auto.enable, auto.set_auto_proxy()),
                     ProxyApplyStep::Sysproxy => skip_without_network_service(sys.enable, sys.set_system_proxy()),
@@ -522,6 +562,10 @@ impl Sysopt {
             }
         }
 
+        #[cfg(windows)]
+        if let Err(error) = super::proxy_recovery::complete().await {
+            logging!(warn, Type::Core, "Failed to confirm Windows proxy ownership: {error:#}");
+        }
         // Never point the guard at a target that failed to reach the OS.
         self.access_guard().write().set_guard_type(guard_type);
         Ok(())
@@ -544,6 +588,7 @@ impl Sysopt {
         let drained = self.stop_proxy_guard_locked().await;
 
         // 直接关闭所有代理
+        #[cfg(not(windows))]
         let (sys, auto) = {
             let (sys, auto) = &mut *self.inner_proxy.write();
             sys.enable = false;
@@ -551,20 +596,28 @@ impl Sysopt {
             (sys.clone(), auto.clone())
         };
 
-        // The match is trustworthy only after the guard drained.
-        if cfg!(target_os = "macos")
-            && drained
-            && current_os_proxy_state(sys.clone(), auto.clone()).await == OsProxyState::AlreadyApplied
+        #[cfg(windows)]
+        return disable_until_the_last_write_is_ours(drained, super::proxy_recovery::restore, || {
+            self.stop_proxy_guard_locked()
+        })
+        .await;
+        #[cfg(not(windows))]
         {
-            return Ok(());
-        }
+            // The match is trustworthy only after the guard drained.
+            if cfg!(target_os = "macos")
+                && drained
+                && current_os_proxy_state(sys.clone(), auto.clone()).await == OsProxyState::AlreadyApplied
+            {
+                return Ok(());
+            }
 
-        disable_until_the_last_write_is_ours(
-            drained,
-            || disable_all_proxies(sys.clone(), auto.clone()),
-            || self.stop_proxy_guard_locked(),
-        )
-        .await
+            disable_until_the_last_write_is_ours(
+                drained,
+                || disable_all_proxies(sys.clone(), auto.clone()),
+                || self.stop_proxy_guard_locked(),
+            )
+            .await
+        }
     }
 }
 

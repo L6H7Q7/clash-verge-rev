@@ -187,7 +187,14 @@ pub async fn clean_async() -> CleanupResult {
     let mut result = run_interactive_cleanup_transition(
         || async {
             logging!(debug, Type::System, "Stopping core for interactive quit or restart");
-            match CoreManager::global().stop_core().await {
+            let result = async {
+                CoreManager::global().stop_core().await?;
+                #[cfg(windows)]
+                crate::core::proxy_recovery::restore().await?;
+                Ok::<_, anyhow::Error>(())
+            }
+            .await;
+            match result {
                 Ok(()) => true,
                 Err(error) => {
                     logging!(

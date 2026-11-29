@@ -66,7 +66,25 @@ async fn resolve_setup() {
     #[cfg(target_os = "windows")]
     {
         init_resources().await;
+        logging_error!(Type::Setup, crate::core::proxy_recovery::recover_stale().await);
         if config_initialized {
+            let verge = Config::verge().await;
+            let settings = verge.data_arc();
+            if settings.restore_proxy_on_crash.unwrap_or_default() {
+                logging_error!(Type::Setup, crate::core::proxy_recovery::configure(true).await);
+            }
+            let previous_active = crate::core::notify::desktop::proxy_enabled(&settings);
+            let auto_connect = settings.auto_connect_at_launch.unwrap_or(previous_active);
+            let has_profile = Config::profiles().await.data_arc().current.is_some();
+            let use_tun = settings.enable_tun_mode.unwrap_or_default()
+                || (!previous_active && settings.auto_connect_use_tun.unwrap_or_default());
+            verge.edit_draft(|draft| {
+                draft.auto_connect_at_launch = Some(auto_connect);
+                draft.auto_connect_use_tun = Some(use_tun);
+                draft.enable_system_proxy = Some(auto_connect && has_profile && !use_tun);
+                draft.enable_tun_mode = Some(auto_connect && has_profile && use_tun);
+            });
+            verge.apply();
             logging_error!(Type::Config, feat::refresh_current_profile_before_connect().await);
         }
     }

@@ -21,6 +21,8 @@
         "silentStart": "Inicia o programa em segundo plano sem exibir o painel"
       },
       "fields": {
+        "autoConnectAtLaunch": "Connect When the App Opens",
+        "restoreProxyOnCrash": "Restore System Proxy After a Crash",
         "preferredRegions": "Region Preferences",
         "noPreferredRegions": "None selected",
         "updateProfileBeforeConnect": "Update Subscription Before Connecting",

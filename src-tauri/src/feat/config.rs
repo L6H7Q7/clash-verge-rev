@@ -70,6 +70,10 @@ pub(super) async fn apply_verge_patch_locked(
     patch: &IVerge,
     not_save_file: bool,
 ) -> Result<()> {
+    #[cfg(windows)]
+    if let Some(enabled) = patch.restore_proxy_on_crash {
+        crate::core::proxy_recovery::configure(enabled).await?;
+    }
     super::executor::apply(
         _config_write,
         super::executor::Patch::Verge {

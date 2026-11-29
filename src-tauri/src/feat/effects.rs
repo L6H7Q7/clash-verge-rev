@@ -72,6 +72,9 @@ verge_registry! {
     enable_tun_mode => Tun;
     enable_auto_launch => [Autostart];
     update_profile_before_connect => NoEffect;
+    auto_connect_at_launch => NoEffect;
+    auto_connect_use_tun => NoEffect;
+    restore_proxy_on_crash => NoEffect;
     preferred_regions => NoEffect;
     enable_silent_start => NoEffect;
     enable_system_proxy => [SystemProxy, TrayMenu, TrayTooltip, TrayIcon];

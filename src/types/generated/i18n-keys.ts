@@ -416,6 +416,8 @@ export const translationKeys = [
   'settings.sections.system.tooltips.preferredRegions',
   'settings.sections.system.tooltips.updateProfileBeforeConnect',
   'settings.sections.system.tooltips.silentStart',
+  'settings.sections.system.fields.autoConnectAtLaunch',
+  'settings.sections.system.fields.restoreProxyOnCrash',
   'settings.sections.system.fields.preferredRegions',
   'settings.sections.system.fields.noPreferredRegions',
   'settings.sections.system.fields.updateProfileBeforeConnect',

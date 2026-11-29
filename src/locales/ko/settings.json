@@ -21,6 +21,8 @@
         "silentStart": "패널을 표시하지 않고 백그라운드에서 시작합니다"
       },
       "fields": {
+        "autoConnectAtLaunch": "Connect When the App Opens",
+        "restoreProxyOnCrash": "Restore System Proxy After a Crash",
         "preferredRegions": "Region Preferences",
         "noPreferredRegions": "None selected",
         "updateProfileBeforeConnect": "Update Subscription Before Connecting",

@@ -380,6 +380,9 @@ export type IVerge_Deserialize = {
   enable_tun_mode?: boolean | null
   enable_auto_launch?: boolean | null
   update_profile_before_connect?: boolean | null
+  auto_connect_at_launch?: boolean | null
+  auto_connect_use_tun?: boolean | null
+  restore_proxy_on_crash?: boolean | null
   preferred_regions?: string[] | null
   enable_silent_start?: boolean | null
   enable_system_proxy?: boolean | null
@@ -472,6 +475,9 @@ export type IVerge_Serialize = {
   enable_tun_mode: boolean | null
   enable_auto_launch: boolean | null
   update_profile_before_connect?: boolean | null
+  auto_connect_at_launch?: boolean | null
+  auto_connect_use_tun?: boolean | null
+  restore_proxy_on_crash?: boolean | null
   preferred_regions?: string[] | null
   enable_silent_start: boolean | null
   enable_system_proxy: boolean | null

@@ -83,6 +83,12 @@ pub struct IVerge {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_profile_before_connect: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_connect_at_launch: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_connect_use_tun: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restore_proxy_on_crash: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub preferred_regions: Option<Vec<std::string::String>>,
 
     pub enable_silent_start: Option<bool>,
@@ -472,6 +478,15 @@ impl IVerge {
         patch!(enable_tun_mode);
         patch!(enable_auto_launch);
         patch!(update_profile_before_connect);
+        patch!(auto_connect_at_launch);
+        patch!(auto_connect_use_tun);
+        patch!(restore_proxy_on_crash);
+        #[cfg(windows)]
+        if patch.enable_tun_mode == Some(true) {
+            self.auto_connect_use_tun = Some(true);
+        } else if patch.enable_system_proxy == Some(true) {
+            self.auto_connect_use_tun = Some(false);
+        }
         patch!(preferred_regions);
         patch!(enable_silent_start);
         patch!(enable_hover_jump_navigator);

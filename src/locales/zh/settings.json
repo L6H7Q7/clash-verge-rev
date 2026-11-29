@@ -21,6 +21,8 @@
         "silentStart": "程序启动时以后台模式运行，不显示程序面板"
       },
       "fields": {
+        "autoConnectAtLaunch": "打开应用后自动连接",
+        "restoreProxyOnCrash": "意外退出后恢复系统代理",
         "preferredRegions": "地区偏好",
         "noPreferredRegions": "未选择",
         "updateProfileBeforeConnect": "启动时先更新订阅",
