@@ -1,5 +1,20 @@
 _version: 1
 notifications:
+  connection:
+    connected: Proxy connected
+    disconnected: Proxy disconnected
+    disconnectedBody: System proxy and TUN are off.
+    failed: Proxy connection failed
+    failedBody: Open Clash Verge for details.
+    unknownProfile: Unnamed configuration
+    noDefaultNode: No default proxy node
+  scheduledUpdate:
+    title: Scheduled subscription update
+    updated: '{name} was updated.'
+    savedPending: '{name} was saved. The core has not applied it yet.'
+    reconnected: '{name} was updated. New connections will use the refreshed configuration.'
+    reconnectFailed: '{name} was updated, but refreshing connections failed.'
+    updateFailed: Could not complete the scheduled update for {name}.
   dashboardToggled:
     title: 대시보드
     body: 대시보드 표시 상태가 업데이트되었습니다.
@@ -87,6 +102,8 @@ tray:
   more: 더 보기
   exit: 종료
   tooltip:
+    nodeRegion: Region
+    remainingData: Remaining data
     systemProxy: 시스템 프록시
     tun: TUN
     profile: 프로필

@@ -38,7 +38,13 @@ impl RefreshBatch {
 
 pub fn announce(refresh: Refresh) {
     if BATCH.enqueue(refresh) {
-        crate::AsyncHandler::spawn(|| BATCH.flush(emit));
+        crate::AsyncHandler::spawn(|| async {
+            BATCH.flush(emit).await;
+            #[cfg(windows)]
+            if crate::utils::resolve::is_resolve_done() {
+                let _ = crate::core::tray::Tray::global().update_tooltip().await;
+            }
+        });
     }
 }
 

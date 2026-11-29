@@ -1,4 +1,5 @@
 import {
+  ChevronRightRounded,
   DnsOutlined,
   HelpOutlineRounded,
   HistoryEduOutlined,
@@ -18,12 +19,16 @@ import {
   FormGroup,
   Grid,
   IconButton,
+  ListItemButton,
+  ListItemText,
+  Paper,
   Skeleton,
   Tooltip,
 } from '@mui/material'
 import { useLockFn } from 'ahooks'
 import { Suspense, lazy, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useNavigate } from 'react-router'
 
 import { BasePage } from '@/components/base'
 import { ClashModeCard } from '@/components/home/clash-mode-card'
@@ -32,12 +37,19 @@ import { EnhancedCard } from '@/components/home/enhanced-card'
 import { EnhancedTrafficStats } from '@/components/home/enhanced-traffic-stats'
 import { HomeProfileCard } from '@/components/home/home-profile-card'
 import { ProxyTunCard } from '@/components/home/proxy-tun-card'
+import { RegionPreferencesEntry } from '@/components/shared/region-preferences'
 import { useProfiles } from '@/hooks/use-profiles'
 import { useVerge } from '@/hooks/use-verge'
 import { entry_lightweight_mode } from '@/services/cmds'
 import { mutate } from '@/services/mutate'
 import { showNotice } from '@/services/notice-service'
+import getSystem from '@/utils/get-system'
 import { openExternalUrl } from '@/utils/open-external-url'
+import parseTraffic from '@/utils/parse-traffic'
+
+import { navigationItems } from './_navigation-meta'
+
+const IS_WINDOWS = getSystem() === 'windows'
 
 const preloadTestCard = () =>
   import('@/components/home/test-card').then((module) => ({
@@ -137,24 +149,28 @@ const HomeSettingsDialog = ({
       <DialogTitle>{t('home.page.settings.title')}</DialogTitle>
       <DialogContent>
         <FormGroup>
-          <FormControlLabel
-            control={
-              <Checkbox
-                checked={cards.profile || false}
-                onChange={() => handleToggle('profile')}
-              />
-            }
-            label={t('home.page.settings.cards.profile')}
-          />
-          <FormControlLabel
-            control={
-              <Checkbox
-                checked={cards.proxy || false}
-                onChange={() => handleToggle('proxy')}
-              />
-            }
-            label={t('home.page.settings.cards.currentProxy')}
-          />
+          {!IS_WINDOWS && (
+            <FormControlLabel
+              control={
+                <Checkbox
+                  checked={cards.profile || false}
+                  onChange={() => handleToggle('profile')}
+                />
+              }
+              label={t('home.page.settings.cards.profile')}
+            />
+          )}
+          {!IS_WINDOWS && (
+            <FormControlLabel
+              control={
+                <Checkbox
+                  checked={cards.proxy || false}
+                  onChange={() => handleToggle('proxy')}
+                />
+              }
+              label={t('home.page.settings.cards.currentProxy')}
+            />
+          )}
           <FormControlLabel
             control={
               <Checkbox
@@ -164,15 +180,17 @@ const HomeSettingsDialog = ({
             }
             label={t('home.page.settings.cards.network')}
           />
-          <FormControlLabel
-            control={
-              <Checkbox
-                checked={cards.mode || false}
-                onChange={() => handleToggle('mode')}
-              />
-            }
-            label={t('home.page.settings.cards.proxyMode')}
-          />
+          {!IS_WINDOWS && (
+            <FormControlLabel
+              control={
+                <Checkbox
+                  checked={cards.mode || false}
+                  onChange={() => handleToggle('mode')}
+                />
+              }
+              label={t('home.page.settings.cards.proxyMode')}
+            />
+          )}
           <FormControlLabel
             control={
               <Checkbox
@@ -268,15 +286,21 @@ const HomePage = () => {
   )
 
   const criticalCards = useMemo(
-    () => [
-      renderCard(
-        'profile',
-        <HomeProfileCard current={current} onProfileUpdated={mutateProfiles} />,
-      ),
-      renderCard('proxy', <CurrentProxyCard />),
-      renderCard('network', <NetworkSettingsCard />),
-      renderCard('mode', <ClashModeEnhancedCard />),
-    ],
+    () =>
+      IS_WINDOWS
+        ? [renderCard('network', <NetworkSettingsCard />, 12)]
+        : [
+            renderCard(
+              'profile',
+              <HomeProfileCard
+                current={current}
+                onProfileUpdated={mutateProfiles}
+              />,
+            ),
+            renderCard('proxy', <CurrentProxyCard />),
+            renderCard('network', <NetworkSettingsCard />),
+            renderCard('mode', <ClashModeEnhancedCard />),
+          ],
     [current, mutateProfiles, renderCard],
   )
 
@@ -340,11 +364,13 @@ const HomePage = () => {
               <HistoryEduOutlined />
             </IconButton>
           </Tooltip>
-          <Tooltip title={t('home.page.tooltips.manual')} arrow>
-            <IconButton onClick={toGithubDoc} size="small" color="inherit">
-              <HelpOutlineRounded />
-            </IconButton>
-          </Tooltip>
+          {!IS_WINDOWS && (
+            <Tooltip title={t('home.page.tooltips.manual')} arrow>
+              <IconButton onClick={toGithubDoc} size="small" color="inherit">
+                <HelpOutlineRounded />
+              </IconButton>
+            </Tooltip>
+          )}
           <Tooltip title={t('home.page.tooltips.settings')} arrow>
             <IconButton onClick={openSettings} size="small" color="inherit">
               <SettingsOutlined />
@@ -354,6 +380,7 @@ const HomePage = () => {
       }
     >
       <Grid container spacing={1.5} columns={{ xs: 6, sm: 6, md: 12 }}>
+        {IS_WINDOWS && <WindowsHomeEntries current={current} />}
         {criticalCards}
 
         {nonCriticalCards}
@@ -372,6 +399,61 @@ const HomePage = () => {
 }
 
 // 增强版网络设置卡片组件
+const WindowsHomeEntries = ({ current }: { current?: IProfileItem | null }) => {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const extra = current?.extra
+  const remaining = extra?.total
+    ? parseTraffic(
+        Math.max(0, extra.total - extra.upload - extra.download),
+      ).join(' ')
+    : '—'
+  return (
+    <>
+      <Grid size={{ xs: 3, md: 6 }}>
+        <Paper variant="outlined">
+          <ListItemButton
+            aria-label={t(navigationItems.proxies.label)}
+            onClick={() => navigate(navigationItems.proxies.path)}
+            sx={{ minHeight: 70 }}
+          >
+            <ListItemText
+              slotProps={{ primary: { noWrap: true } }}
+              primary={current?.name || '—'}
+              secondary={`${t('home.page.cards.remainingTraffic')} ${remaining}`}
+            />
+            <ChevronRightRounded />
+          </ListItemButton>
+        </Paper>
+      </Grid>
+      <Grid size={{ xs: 3, md: 6 }}>
+        <ClashModeCard compact />
+      </Grid>
+      <Grid size={{ xs: 6, md: 12 }}>
+        <Paper variant="outlined">
+          <RegionPreferencesEntry />
+        </Paper>
+      </Grid>
+      <Grid size={{ xs: 6, md: 12 }}>
+        <Paper variant="outlined">
+          {[navigationItems.profiles, navigationItems.settings].map((item) => (
+            <ListItemButton key={item.path} onClick={() => navigate(item.path)}>
+              <ListItemText
+                primary={
+                  item.path === navigationItems.profiles.path
+                    ? t('home.page.cards.configuration')
+                    : t(item.label)
+                }
+              />
+              <ChevronRightRounded />
+            </ListItemButton>
+          ))}
+        </Paper>
+      </Grid>
+    </>
+  )
+}
+
 const NetworkSettingsCard = () => {
   const { t } = useTranslation()
   return (

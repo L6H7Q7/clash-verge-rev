@@ -42,8 +42,8 @@ fn rank(name: &str, preferences: &[String]) -> usize {
         .unwrap_or(preferences.len())
 }
 
-fn default_group(config: &serde_yaml_ng::Mapping) -> Option<&str> {
-    match config.get("mode").and_then(Value::as_str) {
+fn default_group<'a>(config: &'a serde_yaml_ng::Mapping, live_mode: Option<&str>) -> Option<&'a str> {
+    match live_mode.or_else(|| config.get("mode").and_then(Value::as_str)) {
         Some("global") => Some("GLOBAL"),
         None | Some("rule") => config
             .get("rules")?
@@ -81,17 +81,34 @@ fn active_node_name<'a>(proxies: &'a Proxies, mut name: &'a str) -> Option<&'a s
     None
 }
 
-pub(super) async fn select_before_connect() -> Result<()> {
+pub(crate) fn region_code(name: &str) -> Option<&'static str> {
+    REGION_PATTERNS
+        .matches(name)
+        .into_iter()
+        .next()
+        .map(|index| REGIONS[index].0)
+}
+
+pub(crate) async fn current_default_node() -> Option<String> {
+    let runtime = Config::runtime().await.latest_arc();
+    let config = runtime.config.as_ref()?;
+    let mihomo = Handle::mihomo();
+    let (base, proxies) = tokio::try_join!(mihomo.get_base_config(), mihomo.get_proxies()).ok()?;
+    let group = default_group(config, Some(&base.mode.to_string()))?;
+    active_node_name(&proxies, group).map(str::to_owned)
+}
+
+pub(crate) async fn select_before_connect(require_active_proxy: bool) -> Result<()> {
     let verge = Config::verge().await.latest_arc();
     let Some(preferences) = verge.preferred_regions.as_deref().filter(|regions| !regions.is_empty()) else {
         return Ok(());
     };
-    if !(verge.enable_system_proxy.unwrap_or(false) || verge.enable_tun_mode.unwrap_or(false)) {
+    if require_active_proxy && !crate::core::notify::desktop::proxy_enabled(&verge) {
         return Ok(());
     }
 
     let runtime = Config::runtime().await.latest_arc();
-    let Some(group_name) = runtime.config.as_ref().and_then(default_group) else {
+    let Some(group_name) = runtime.config.as_ref().and_then(|config| default_group(config, None)) else {
         return Ok(());
     };
 
@@ -109,6 +126,7 @@ pub(super) async fn select_before_connect() -> Result<()> {
         return Ok(());
     };
     let profiles = Config::profiles().await.latest_arc();
+    let current = profiles.current.clone();
     let selected = profiles
         .current
         .as_ref()
@@ -156,7 +174,20 @@ pub(super) async fn select_before_connect() -> Result<()> {
         })
         .await;
     if let Some((_, _, member)) = best {
-        mihomo.select_node_for_group(group_name, &member).await?;
+        let verge = Config::verge().await.data_arc();
+        let latest = Config::profiles().await.data_arc();
+        if latest.current == current
+            && (!require_active_proxy || crate::core::notify::desktop::proxy_enabled(&verge))
+            && latest
+                .current
+                .as_ref()
+                .and_then(|uid| latest.get_item(uid).ok())
+                .and_then(|item| item.selected.as_deref())
+                .unwrap_or_default()
+                == selected
+        {
+            mihomo.select_node_for_group(group_name, &member).await?;
+        }
     }
     Ok(())
 }
@@ -177,7 +208,13 @@ mod tests {
     #[test]
     fn rule_mode_uses_only_the_default_group() {
         let yaml = "mode: rule\nrules:\n  - DOMAIN,example.com,DIRECT\n  - MATCH,Default\n";
-        assert_eq!(default_group(&serde_yaml_ng::from_str(yaml).unwrap()), Some("Default"));
-        assert_eq!(default_group(&serde_yaml_ng::from_str("mode: direct").unwrap()), None);
+        let config = serde_yaml_ng::from_str(yaml).unwrap();
+        assert_eq!(default_group(&config, None), Some("Default"));
+        assert_eq!(default_group(&config, Some("global")), Some("GLOBAL"));
+        assert_eq!(default_group(&config, Some("direct")), None);
+        assert_eq!(
+            default_group(&serde_yaml_ng::from_str("mode: direct").unwrap(), None),
+            None
+        );
     }
 }

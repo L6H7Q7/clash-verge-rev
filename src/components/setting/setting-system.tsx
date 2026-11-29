@@ -1,9 +1,9 @@
-import { Checkbox, ListItemText, MenuItem, Select } from '@mui/material'
-import React, { useRef, useState } from 'react'
+import React, { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { DialogRef, Switch, TooltipIcon } from '@/components/base'
 import ProxyControlSwitches from '@/components/shared/proxy-control-switches'
+import { RegionPreferencesEditor } from '@/components/shared/region-preferences'
 import { useVerge } from '@/hooks/use-verge'
 import getSystem from '@/utils/get-system'
 
@@ -13,41 +13,20 @@ import { SysproxyViewer } from './mods/sysproxy-viewer'
 import { TunViewer } from './mods/tun-viewer'
 
 const OS = getSystem()
-const REGIONS = [
-  'HK',
-  'TW',
-  'JP',
-  'SG',
-  'US',
-  'KR',
-  'GB',
-  'DE',
-  'FR',
-  'NL',
-  'TH',
-]
-
 interface Props {
   onError?: (err: Error) => void
 }
 
 const SettingSystem = ({ onError }: Props) => {
-  const { t, i18n } = useTranslation()
-  const regionNames = new Intl.DisplayNames([i18n.resolvedLanguage ?? 'en'], {
-    type: 'region',
-  })
-
+  const { t } = useTranslation()
   const { verge, mutateVerge, patchVerge } = useVerge()
 
   const {
     enable_auto_launch,
     enable_silent_start,
     update_profile_before_connect,
-    preferred_regions,
   } = verge ?? {}
 
-  const [savingRegions, setSavingRegions] = useState<string[] | null>(null)
-  const visibleRegions = savingRegions ?? preferred_regions ?? []
   const sysproxyRef = useRef<DialogRef>(null)
   const tunRef = useRef<DialogRef>(null)
 
@@ -131,48 +110,7 @@ const SettingSystem = ({ onError }: Props) => {
           label={t('settings.sections.system.fields.preferredRegions')}
           secondary={t('settings.sections.system.tooltips.preferredRegions')}
         >
-          <Select<string[]>
-            multiple
-            size="small"
-            value={visibleRegions}
-            disabled={savingRegions !== null}
-            displayEmpty
-            inputProps={{
-              'aria-label': t(
-                'settings.sections.system.fields.preferredRegions',
-              ),
-            }}
-            sx={{ minWidth: 135, maxWidth: '50%' }}
-            renderValue={(regions) =>
-              regions.length
-                ? regions
-                    .map(
-                      (region, index) =>
-                        `${index + 1} ${regionNames.of(region)}`,
-                    )
-                    .join(', ')
-                : t('settings.sections.system.fields.noPreferredRegions')
-            }
-            onChange={(event) => {
-              const regions = event.target.value
-              if (typeof regions === 'string') return
-              setSavingRegions(regions)
-              void patchVerge({ preferred_regions: regions })
-                .catch((error) =>
-                  onError?.(
-                    error instanceof Error ? error : new Error(String(error)),
-                  ),
-                )
-                .finally(() => setSavingRegions(null))
-            }}
-          >
-            {REGIONS.map((region) => (
-              <MenuItem key={region} value={region}>
-                <Checkbox checked={visibleRegions.includes(region)} />
-                <ListItemText primary={regionNames.of(region)} />
-              </MenuItem>
-            ))}
-          </Select>
+          <RegionPreferencesEditor />
         </SettingItem>
       )}
 

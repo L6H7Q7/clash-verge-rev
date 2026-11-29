@@ -6,6 +6,8 @@
       "settings": "Ana Sayfa Ayarları"
     },
     "cards": {
+      "configuration": "Configuration",
+      "remainingTraffic": "Remaining data",
       "trafficStats": "Trafik İstatistikleri",
       "networkSettings": "Ağ Ayarları",
       "proxyMode": "Vekil Modu"

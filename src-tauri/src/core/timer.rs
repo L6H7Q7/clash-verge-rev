@@ -17,10 +17,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::{
-    sync::mpsc,
-    time::{sleep, timeout},
-};
+use tokio::{sync::mpsc, time::sleep};
 use tokio_stream::StreamExt as _;
 use tokio_util::time::{DelayQueue, delay_queue::Key};
 
@@ -426,8 +423,12 @@ impl Timer {
     fn spawn_update_task(uid: String, command_tx: mpsc::UnboundedSender<TimerCommand>) {
         logging!(debug, Type::Timer, "Starting timer task: uid={}", uid);
         AsyncHandler::spawn(move || async move {
-            Self::wait_until_resolve_done(Duration::from_millis(5000)).await;
-            Self::async_task(&uid).await;
+            while !is_resolve_done() && !super::handle::Handle::global().is_exiting() {
+                sleep(Duration::from_millis(200)).await;
+            }
+            if !super::handle::Handle::global().is_exiting() {
+                Self::async_task(&uid).await;
+            }
             let _ = command_tx.send(TimerCommand::TaskFinished(uid));
         });
     }
@@ -472,7 +473,7 @@ impl Timer {
 
         run_timer_profile_update_transition(
             || Self::emit_update_event(uid, true),
-            || feat::update_profile(uid, None, false),
+            || feat::update_scheduled_profile(uid),
             |result| match result {
                 Ok(_) => {
                     logging!(debug, Type::Timer, "timer task completed for uid: {}", uid);
@@ -483,16 +484,6 @@ impl Timer {
             },
             || Self::emit_update_event(uid, false),
         )
-        .await;
-    }
-
-    async fn wait_until_resolve_done(max_wait: Duration) {
-        let _ = timeout(max_wait, async {
-            while !is_resolve_done() {
-                logging!(debug, Type::Timer, "Waiting for resolve to be done...");
-                sleep(Duration::from_millis(200)).await;
-            }
-        })
         .await;
     }
 }

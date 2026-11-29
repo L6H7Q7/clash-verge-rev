@@ -167,8 +167,10 @@ export interface TranslationResources {
       }
       page: {
         cards: {
+          configuration: string
           networkSettings: string
           proxyMode: string
+          remainingTraffic: string
           trafficStats: string
         }
         settings: {

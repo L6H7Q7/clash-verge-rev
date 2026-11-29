@@ -18,17 +18,49 @@ pub async fn patch_clash(patch: &Mapping) -> Result<()> {
 ///
 /// TUN patches do not always produce a Run State transition, so reconciliation is explicit.
 pub async fn patch_verge(patch: &IVerge, not_save_file: bool) -> Result<()> {
-    apply_verge_patch(patch, not_save_file).await?;
+    let config_write = Config::lock_config_write().await;
+    #[cfg(windows)]
+    let was_connected = proxy_connection_requested(patch).await;
+    let result = apply_verge_patch_locked(&config_write, patch, not_save_file).await;
+    drop(config_write);
+    #[cfg(windows)]
+    if result.is_err()
+        && was_connected.is_some()
+        && (patch.enable_system_proxy == Some(true) || patch.enable_tun_mode == Some(true))
+    {
+        crate::core::notify::desktop::notify_connection_failed();
+    }
+    result?;
     if patch.enable_tun_mode.is_some() {
         super::reconcile_tun_availability().await;
+    }
+    #[cfg(windows)]
+    if let Some(before) = was_connected {
+        use crate::core::notify::desktop::{
+            notify_connected, notify_connection_failed, notify_disconnected, proxy_enabled,
+        };
+        let after = proxy_enabled(&Config::verge().await.data_arc());
+        match (before, after) {
+            (false, true) => notify_connected().await,
+            (true, false) => notify_disconnected(),
+            (false, false) if patch.enable_system_proxy == Some(true) || patch.enable_tun_mode == Some(true) => {
+                notify_connection_failed();
+            }
+            _ => {}
+        }
     }
     Ok(())
 }
 
-/// Apply a patch without post-update reconciliation.
-pub(super) async fn apply_verge_patch(patch: &IVerge, not_save_file: bool) -> Result<()> {
-    let config_write = Config::lock_config_write().await;
-    apply_verge_patch_locked(&config_write, patch, not_save_file).await
+#[cfg(windows)]
+async fn proxy_connection_requested(patch: &IVerge) -> Option<bool> {
+    if patch.enable_system_proxy.is_some() || patch.enable_tun_mode.is_some() {
+        Some(crate::core::notify::desktop::proxy_enabled(
+            &Config::verge().await.data_arc(),
+        ))
+    } else {
+        None
+    }
 }
 
 /// Apply a patch with the shared configuration write lock already held.

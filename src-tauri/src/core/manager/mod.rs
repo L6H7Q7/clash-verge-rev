@@ -2,7 +2,7 @@ mod config;
 pub(crate) use config::ConfigUpdateGuard;
 mod lifecycle;
 #[cfg(target_os = "windows")]
-mod region_selection;
+pub(crate) mod region_selection;
 mod state;
 
 use anyhow::Result;

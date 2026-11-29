@@ -6,6 +6,8 @@
       "settings": "Configuración de la página de inicio"
     },
     "cards": {
+      "configuration": "Configuration",
+      "remainingTraffic": "Remaining data",
       "trafficStats": "Estadísticas de tráfico",
       "networkSettings": "Configuración de red",
       "proxyMode": "Modo de proxy"

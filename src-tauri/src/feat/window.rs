@@ -131,6 +131,12 @@ pub async fn open_or_close_dashboard() {
 }
 
 pub async fn quit() {
+    #[cfg(windows)]
+    let was_connected = crate::core::notify::desktop::proxy_enabled(&Config::verge().await.data_arc())
+        && !matches!(
+            *CoreManager::global().get_running_mode(),
+            crate::core::manager::RunningMode::NotRunning
+        );
     logging!(debug, Type::System, "启动退出流程");
     // 设置退出标志
     handle::Handle::global().set_is_exiting();
@@ -167,6 +173,10 @@ pub async fn quit() {
         );
     }
 
+    #[cfg(windows)]
+    if was_connected && cleanup_result.all_success {
+        crate::core::notify::desktop::notify_disconnected();
+    }
     utils::server::shutdown_embedded_server();
     let app_handle = handle::Handle::app_handle();
     app_handle.exit(if cleanup_result.all_success { 0 } else { 1 });

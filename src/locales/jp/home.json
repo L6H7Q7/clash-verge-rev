@@ -6,6 +6,8 @@
       "settings": "ホーム設定"
     },
     "cards": {
+      "configuration": "Configuration",
+      "remainingTraffic": "Remaining data",
       "trafficStats": "トラフィック統計",
       "networkSettings": "ネットワーク設定",
       "proxyMode": "プロキシモード"

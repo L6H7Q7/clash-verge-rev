@@ -25,6 +25,8 @@ export const translationKeys = [
   'home.page.tooltips.lightweightMode',
   'home.page.tooltips.manual',
   'home.page.tooltips.settings',
+  'home.page.cards.configuration',
+  'home.page.cards.remainingTraffic',
   'home.page.cards.trafficStats',
   'home.page.cards.networkSettings',
   'home.page.cards.proxyMode',

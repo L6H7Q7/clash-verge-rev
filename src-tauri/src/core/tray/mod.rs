@@ -282,48 +282,54 @@ impl Tray {
 
         let app_handle = handle::Handle::app_handle();
 
-        let verge = Config::verge().await.latest_arc();
-        let system_proxy = verge.enable_system_proxy.unwrap_or(false);
-        let tun_mode = verge.enable_tun_mode.unwrap_or(false) && crate::core::runstate::RUN_STATE.state().tun_capable();
+        #[cfg(windows)]
+        let tooltip = windows_connection_tooltip().await;
+        #[cfg(not(windows))]
+        let tooltip = {
+            let verge = Config::verge().await.latest_arc();
+            let system_proxy = verge.enable_system_proxy.unwrap_or(false);
+            let tun_mode =
+                verge.enable_tun_mode.unwrap_or(false) && crate::core::runstate::RUN_STATE.state().tun_capable();
 
-        let switch_str = |flag: bool| {
-            if flag { "on" } else { "off" }
-        };
+            let switch_str = |flag: bool| {
+                if flag { "on" } else { "off" }
+            };
 
-        let mut current_profile_name = "None".into();
-        {
-            let profiles = Config::profiles().await;
-            let profiles = profiles.latest_arc();
-            if let Some(current_profile_uid) = profiles.current.as_ref()
-                && let Ok(profile) = profiles.get_item(current_profile_uid)
+            let mut current_profile_name = "None".into();
             {
-                current_profile_name = match &profile.name {
-                    Some(profile_name) => profile_name.to_string(),
-                    None => current_profile_name,
-                };
+                let profiles = Config::profiles().await;
+                let profiles = profiles.latest_arc();
+                if let Some(current_profile_uid) = profiles.current.as_ref()
+                    && let Ok(profile) = profiles.get_item(current_profile_uid)
+                {
+                    current_profile_name = match &profile.name {
+                        Some(profile_name) => profile_name.to_string(),
+                        None => current_profile_name,
+                    };
+                }
             }
-        }
 
-        let sys_proxy_text = clash_verge_i18n::t!("tray.tooltip.systemProxy");
-        let tun_text = clash_verge_i18n::t!("tray.tooltip.tun");
-        let profile_text = clash_verge_i18n::t!("tray.tooltip.profile");
+            let sys_proxy_text = clash_verge_i18n::t!("tray.tooltip.systemProxy");
+            let tun_text = clash_verge_i18n::t!("tray.tooltip.tun");
+            let profile_text = clash_verge_i18n::t!("tray.tooltip.profile");
 
-        let v = env!("CARGO_PKG_VERSION");
-        let reassembled_version = v.split_once('+').map_or_else(
-            || v.into(),
-            |(main, rest)| format!("{main}+{}", rest.split('.').next().unwrap_or("")),
-        );
+            let v = env!("CARGO_PKG_VERSION");
+            let reassembled_version = v.split_once('+').map_or_else(
+                || v.into(),
+                |(main, rest)| format!("{main}+{}", rest.split('.').next().unwrap_or("")),
+            );
 
-        let tooltip = format!(
-            "Clash Verge {}\n{}: {}\n{}: {}\n{}: {}",
-            reassembled_version,
-            sys_proxy_text,
-            switch_str(system_proxy),
-            tun_text,
-            switch_str(tun_mode),
-            profile_text,
-            current_profile_name
-        );
+            format!(
+                "Clash Verge {}\n{}: {}\n{}: {}\n{}: {}",
+                reassembled_version,
+                sys_proxy_text,
+                switch_str(system_proxy),
+                tun_text,
+                switch_str(tun_mode),
+                profile_text,
+                current_profile_name
+            )
+        };
 
         let Some(tray) = app_handle.tray_by_id(TRAY_ID) else {
             logging!(warn, Type::Tray, "Failed to update tray tooltip: tray not found");
@@ -1006,4 +1012,56 @@ fn on_menu_event(_: &AppHandle, event: MenuEvent) {
             }
         }
     });
+}
+
+#[cfg(windows)]
+async fn windows_connection_tooltip() -> String {
+    use crate::core::manager::region_selection::{current_default_node, region_code};
+    use crate::core::notify::desktop::proxy_enabled;
+
+    let profiles = Config::profiles().await.data_arc();
+    let profile = profiles.current.as_ref().and_then(|uid| profiles.get_item(uid).ok());
+    let title = profile.and_then(|item| item.name.as_deref()).unwrap_or("Clash Verge");
+    let verge = Config::verge().await.data_arc();
+    let node = if proxy_enabled(&verge) {
+        tokio::time::timeout(std::time::Duration::from_millis(800), current_default_node())
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    let region = node.as_deref().and_then(region_code).unwrap_or("—");
+    let remaining = profile
+        .and_then(|item| item.extra.as_ref())
+        .filter(|extra| extra.total > 0)
+        .map(|extra| format_remaining_bytes(extra.total.saturating_sub(extra.upload).saturating_sub(extra.download)));
+    let remaining_label = clash_verge_i18n::t!("tray.tooltip.remainingData");
+    let region_label = clash_verge_i18n::t!("tray.tooltip.nodeRegion");
+    let details = format!(
+        "\n{region_label} {region}\n{remaining_label} {}",
+        remaining.as_deref().unwrap_or("—")
+    );
+    let title_budget = 127usize.saturating_sub(details.encode_utf16().count());
+    let mut title_length = 0;
+    let title: String = title
+        .replace(['\r', '\n'], " ")
+        .chars()
+        .take_while(|c| {
+            title_length += c.len_utf16();
+            title_length <= title_budget
+        })
+        .collect();
+    title + &details
+}
+
+#[cfg(windows)]
+fn format_remaining_bytes(bytes: u64) -> std::string::String {
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let unit = (bytes.ilog2() / 10) as usize;
+    let unit = unit.min(4);
+    let label = ["B", "KB", "MB", "GB", "TB"][unit];
+    format!("{:.2} {label}", bytes as f64 / (1u64 << (10 * unit)) as f64)
 }

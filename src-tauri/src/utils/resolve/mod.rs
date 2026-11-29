@@ -70,6 +70,10 @@ async fn resolve_setup() {
             logging_error!(Type::Config, feat::refresh_current_profile_before_connect().await);
         }
     }
+    let reconnect = cfg!(windows) && {
+        let verge = Config::verge().await.data_arc();
+        verge.enable_system_proxy.unwrap_or_default() || verge.enable_tun_mode.unwrap_or_default()
+    };
     init_window().await;
     feat::reconcile_startup_tun_availability().await;
     #[cfg(not(target_os = "windows"))]
@@ -86,8 +90,8 @@ async fn resolve_setup() {
     #[cfg(target_os = "macos")]
     crate::core::network_watch::start();
 
-    let core_init = AsyncHandler::spawn(|| async {
-        init_core_manager().await;
+    let core_init = AsyncHandler::spawn(move || async move {
+        init_core_manager(reconnect).await;
     });
 
     let _ = futures::join!(
@@ -228,10 +232,25 @@ async fn init_service_manager() {
     SERVICE_MANAGER.detect_startup_status().await;
 }
 
-async fn init_core_manager() -> bool {
+async fn init_core_manager(_reconnect: bool) -> bool {
     match CoreManager::global().init().await {
-        Ok(initialized) => initialized,
+        Ok(initialized) => {
+            #[cfg(windows)]
+            if _reconnect {
+                use crate::core::notify::desktop::{notify_connected, notify_connection_failed, proxy_enabled};
+                if initialized && proxy_enabled(&Config::verge().await.data_arc()) {
+                    notify_connected().await;
+                } else {
+                    notify_connection_failed();
+                }
+            }
+            initialized
+        }
         Err(error) => {
+            #[cfg(windows)]
+            if _reconnect {
+                crate::core::notify::desktop::notify_connection_failed();
+            }
             logging!(error, Type::Setup, "core manager initialization failed: {error:#}");
             CoreManager::global().record_startup_error(CoreFailure::StartFailed(format!("{error:#}")));
             Handle::notice(NoticeStatus::CoreStartError, "");

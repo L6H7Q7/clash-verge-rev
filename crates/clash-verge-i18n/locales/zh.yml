@@ -1,5 +1,20 @@
 _version: 1
 notifications:
+  connection:
+    connected: 连接成功
+    disconnected: 已断开连接
+    disconnectedBody: 系统代理和 TUN 已关闭。
+    failed: 连接失败
+    failedBody: 打开 Clash Verge 查看详情。
+    unknownProfile: 未命名配置
+    noDefaultNode: 无默认代理节点
+  scheduledUpdate:
+    title: 定时更新订阅
+    updated: '{name} 已更新。'
+    savedPending: '{name} 已保存，内核尚未应用。'
+    reconnected: '{name} 已更新，新连接会使用更新后的配置。'
+    reconnectFailed: '{name} 已更新，但刷新连接失败。'
+    updateFailed: '{name} 未能完成定时更新。'
   dashboardToggled:
     title: 仪表板
     body: 仪表板显示状态已更新。
@@ -87,6 +102,8 @@ tray:
   more: 更多
   exit: 退出
   tooltip:
+    nodeRegion: 节点地区
+    remainingData: 剩余流量
     systemProxy: 系统代理
     tun: TUN
     profile: 订阅

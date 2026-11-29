@@ -6,6 +6,8 @@
       "settings": "Home Settings"
     },
     "cards": {
+      "configuration": "Configuration",
+      "remainingTraffic": "Remaining data",
       "trafficStats": "Traffic Stats",
       "networkSettings": "Network Settings",
       "proxyMode": "Proxy Mode"

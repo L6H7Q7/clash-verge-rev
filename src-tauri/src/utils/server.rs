@@ -162,6 +162,33 @@ fn instance_auth(token: String) -> impl warp::Filter<Extract = (), Error = warp:
         .untuple_one()
 }
 
+#[cfg(windows)]
+fn connect_route(
+    token_auth: impl warp::Filter<Extract = (), Error = warp::Rejection> + Clone,
+) -> impl warp::Filter<Extract = (impl warp::Reply,), Error = warp::Rejection> + Clone {
+    token_auth.and(
+        warp::path!("commands" / "connect")
+            .and(warp::post())
+            .and_then(|| async {
+                use warp::{http::StatusCode, reply};
+                if !COMMANDS_READY.load(Ordering::Acquire) || !resolve::is_resolve_done() {
+                    return Ok::<_, warp::Rejection>(reply::with_status(
+                        reply::json(&serde_json::json!({ "status": "starting" })),
+                        StatusCode::SERVICE_UNAVAILABLE,
+                    ));
+                }
+                let (status, code) = match Box::pin(crate::feat::connect_from_local_script()).await {
+                    Ok(status) => (status, StatusCode::OK),
+                    Err(error) => {
+                        logging!(warn, Type::Config, "Local connect command failed: {error:#}");
+                        (serde_json::json!({ "status": "failed" }), StatusCode::CONFLICT)
+                    }
+                };
+                Ok(reply::with_status(reply::json(&status), code))
+            }),
+    )
+}
+
 fn start_embedded_server(listener: tokio::net::TcpListener, token: String) {
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let _ = SHUTDOWN_SENDER.set(Mutex::new(Some(shutdown_tx)));
@@ -232,6 +259,12 @@ fn start_embedded_server(listener: tokio::net::TcpListener, token: String) {
             Ok::<_, warp::Rejection>(warp::reply::with_status("ok".to_string(), warp::http::StatusCode::OK))
         });
 
+    #[cfg(windows)]
+    let commands = connect_route(auth.clone())
+        .or(auth.clone().and(visible))
+        .or(auth.and(scheme))
+        .or(pac);
+    #[cfg(not(windows))]
     let commands = auth.clone().and(visible).or(auth.and(scheme)).or(pac);
     AsyncHandler::spawn(move || async move {
         warp::serve(commands)
@@ -399,4 +432,30 @@ fn write_instance_record(path: &Path, record: &InstanceRecord) -> Result<()> {
     drop(file);
     std::fs::rename(&temporary, path).context("failed to replace singleton record")?;
     Ok(())
+}
+
+#[cfg(all(test, windows))]
+mod connect_route_tests {
+    use super::{INSTANCE_TOKEN_HEADER, connect_route, instance_auth};
+
+    #[tokio::test]
+    async fn connect_requires_a_local_instance_token_and_a_post() {
+        let route = connect_route(instance_auth("test-token".into()));
+        let path = "/commands/connect";
+        let unauthenticated = warp::test::request().method("POST").path(path).reply(&route).await;
+        assert_eq!(unauthenticated.status(), 404);
+        let get = warp::test::request()
+            .path(path)
+            .header(INSTANCE_TOKEN_HEADER, "test-token")
+            .reply(&route)
+            .await;
+        assert_eq!(get.status(), 405);
+        let authenticated = warp::test::request()
+            .method("POST")
+            .path(path)
+            .header(INSTANCE_TOKEN_HEADER, "test-token")
+            .reply(&route)
+            .await;
+        assert_eq!(authenticated.status(), 503);
+    }
 }

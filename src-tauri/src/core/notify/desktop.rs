@@ -33,7 +33,89 @@ fn notify(title: Cow<'_, str>, body: Cow<'_, str>) {
     app_handle.notification().builder().title(title).body(body).show().ok();
 }
 
+#[cfg(windows)]
+pub(crate) enum ScheduledUpdateStatus {
+    Updated,
+    SavedPending,
+    Reconnected,
+    ReconnectFailed,
+    UpdateFailed,
+}
+
+#[cfg(windows)]
+pub(crate) fn notify_scheduled_update(name: &str, status: ScheduledUpdateStatus) {
+    let key = match status {
+        ScheduledUpdateStatus::Updated => "notifications.scheduledUpdate.updated",
+        ScheduledUpdateStatus::SavedPending => "notifications.scheduledUpdate.savedPending",
+        ScheduledUpdateStatus::Reconnected => "notifications.scheduledUpdate.reconnected",
+        ScheduledUpdateStatus::ReconnectFailed => "notifications.scheduledUpdate.reconnectFailed",
+        ScheduledUpdateStatus::UpdateFailed => "notifications.scheduledUpdate.updateFailed",
+    };
+    let title = clash_verge_i18n::t!("notifications.scheduledUpdate.title");
+    let body = clash_verge_i18n::t!(key).replace("{name}", name);
+    notify(title, body.into());
+}
+
+#[cfg(windows)]
+pub(crate) fn proxy_enabled(config: &crate::config::IVerge) -> bool {
+    config.enable_system_proxy.unwrap_or_default() || config.enable_tun_mode.unwrap_or_default()
+}
+
+#[cfg(windows)]
+pub(crate) async fn notify_connected() {
+    let profiles = crate::config::Config::profiles().await.data_arc();
+    let profile = profiles
+        .current
+        .as_ref()
+        .and_then(|uid| profiles.get_item(uid).ok())
+        .and_then(|item| item.name.as_deref())
+        .map_or_else(
+            || clash_verge_i18n::t!("notifications.connection.unknownProfile"),
+            Cow::Borrowed,
+        );
+    let node = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        crate::core::manager::region_selection::current_default_node(),
+    )
+    .await
+    .ok()
+    .flatten();
+    if !proxy_enabled(&crate::config::Config::verge().await.data_arc())
+        || crate::config::Config::profiles().await.data_arc().current != profiles.current
+    {
+        return;
+    }
+    let node = node.as_deref().map_or_else(
+        || clash_verge_i18n::t!("notifications.connection.noDefaultNode"),
+        Cow::Borrowed,
+    );
+    notify(
+        clash_verge_i18n::t!("notifications.connection.connected"),
+        format!("{profile} · {node}").into(),
+    );
+}
+
+#[cfg(windows)]
+pub(crate) fn notify_connection_failed() {
+    notify(
+        clash_verge_i18n::t!("notifications.connection.failed"),
+        clash_verge_i18n::t!("notifications.connection.failedBody"),
+    );
+}
+
+#[cfg(windows)]
+pub(crate) fn notify_disconnected() {
+    notify(
+        clash_verge_i18n::t!("notifications.connection.disconnected"),
+        clash_verge_i18n::t!("notifications.connection.disconnectedBody"),
+    );
+}
+
 pub async fn notify_event<'a>(event: NotificationEvent<'a>) {
+    // Windows reports connection state at the control operation, including UI and hotkeys.
+    if cfg!(windows) {
+        return;
+    }
     match event {
         NotificationEvent::DashboardToggled => {
             let title = clash_verge_i18n::t!("notifications.dashboardToggled.title");

@@ -392,7 +392,7 @@ impl CoreManager {
                 if _app_startup {
                     clash_verge_logging::logging_error!(
                         Type::Core,
-                        Box::pin(super::region_selection::select_before_connect()).await
+                        Box::pin(super::region_selection::select_before_connect(true)).await
                     );
                 }
                 #[cfg(target_os = "windows")]

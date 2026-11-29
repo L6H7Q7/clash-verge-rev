@@ -6,6 +6,8 @@
       "settings": "Настройки главной страницы"
     },
     "cards": {
+      "configuration": "Configuration",
+      "remainingTraffic": "Remaining data",
       "trafficStats": "Статистика трафика",
       "networkSettings": "Настройки сети",
       "proxyMode": "Режим работы"

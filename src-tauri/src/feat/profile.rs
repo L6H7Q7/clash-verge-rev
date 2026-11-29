@@ -10,6 +10,15 @@ use anyhow::{Result, bail};
 use clash_verge_logging::{Type, logging};
 use smartstring::alias::String;
 
+static PROFILE_UPDATE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[derive(PartialEq, Eq)]
+enum ProfileUpdate {
+    Skipped,
+    Saved,
+    Applied,
+}
+
 /// Toggle proxy profile
 pub async fn toggle_proxy_profile(profile_index: String) {
     if let Err(err) = cmd::patch_profiles_config_by_profile_index(profile_index.clone()).await {
@@ -181,7 +190,7 @@ async fn perform_profile_update(
         Ok((strategy, mut item)) => {
             // A persistence error must not replay a successful download with another transport.
             profiles_update_item_safe(uid, &mut item).await?;
-            if !matches!(strategy, Strategy::Configured) {
+            if !matches!(strategy, Strategy::Configured) && (is_mannual_trigger || !cfg!(windows)) {
                 handle::Handle::notice(NoticeStatus::UpdateWithClashProxy, profile_name.as_str());
             }
             return Ok(());
@@ -208,11 +217,17 @@ pub(crate) async fn refresh_current_profile_before_connect() -> Result<()> {
         return Ok(());
     }
 
+    let _update = PROFILE_UPDATE_LOCK.lock().await;
     let Some(uid) = Config::profiles().await.latest_arc().current.clone() else {
         return Ok(());
     };
-    let Some((url, options)) = should_update_profile(&uid, false).await? else {
-        return Ok(());
+    refresh_profile_for_connection(&uid).await.map(|_| ())
+}
+
+#[cfg(windows)]
+async fn refresh_profile_for_connection(uid: &String) -> Result<bool> {
+    let Some((url, options)) = should_update_profile(uid, false).await? else {
+        return Ok(false);
     };
 
     let original = options.unwrap_or_default();
@@ -234,11 +249,97 @@ pub(crate) async fn refresh_current_profile_before_connect() -> Result<()> {
         options.self_proxy = original.self_proxy;
         options.timeout_seconds = original.timeout_seconds;
     }
-    profiles_update_item_safe(&uid, &mut item).await
+    if Config::profiles().await.data_arc().current.as_ref() != Some(uid) {
+        return Ok(false);
+    }
+    profiles_update_item_safe(uid, &mut item).await?;
+    Ok(true)
+}
+
+#[cfg(windows)]
+pub(crate) async fn connect_from_local_script() -> Result<serde_json::Value> {
+    use crate::core::notify::desktop::{notify_connected, notify_connection_failed, proxy_enabled};
+    let _update = PROFILE_UPDATE_LOCK
+        .try_lock()
+        .map_err(|_| anyhow::anyhow!("A subscription update is already running"))?;
+    if proxy_enabled(&Config::verge().await.data_arc()) {
+        return Ok(serde_json::json!({ "status": "already-connected" }));
+    }
+    let uid = Config::profiles()
+        .await
+        .data_arc()
+        .current
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("No active profile"))?;
+    let mut used_cached_profile = false;
+    let subscription_updated = match refresh_profile_for_connection(&uid).await {
+        Ok(updated) => updated,
+        Err(error) => {
+            logging!(
+                warn,
+                Type::Config,
+                "Script connection is using the cached profile: {error:#}"
+            );
+            used_cached_profile = true;
+            false
+        }
+    };
+    let result = async {
+        anyhow::ensure!(
+            Config::profiles().await.data_arc().current.as_ref() == Some(&uid),
+            "Current profile changed during the connection request"
+        );
+        let outcome = CoreManager::global().update_config_forced().await?;
+        anyhow::ensure!(outcome.is_valid(), "The core did not apply the current profile");
+        Box::pin(crate::core::manager::region_selection::select_before_connect(false)).await?;
+        let config_write = Config::lock_config_write().await;
+        anyhow::ensure!(
+            Config::profiles().await.data_arc().current.as_ref() == Some(&uid),
+            "Current profile changed during the connection request"
+        );
+        if proxy_enabled(&Config::verge().await.data_arc()) {
+            return Ok(false);
+        }
+        super::apply_verge_patch_locked(
+            &config_write,
+            &crate::config::IVerge {
+                enable_system_proxy: Some(true),
+                ..Default::default()
+            },
+            false,
+        )
+        .await?;
+        Ok(true)
+    }
+    .await;
+    match result {
+        Ok(true) => {
+            notify_connected().await;
+            Ok(serde_json::json!({
+                "status": "connected",
+                "subscriptionUpdated": subscription_updated,
+                "usedCachedProfile": used_cached_profile,
+            }))
+        }
+        Ok(false) => Ok(serde_json::json!({ "status": "already-connected" })),
+        Err(error) => {
+            notify_connection_failed();
+            Err(error)
+        }
+    }
+}
+
+pub async fn update_profile(uid: &String, option: Option<&PrfOption>) -> Result<()> {
+    let _update = PROFILE_UPDATE_LOCK.lock().await;
+    update_profile_inner(uid, option, true).await.map(|_| ())
 }
 
 #[tracing::instrument(skip_all, level = "info", fields(uid = %uid, manual = is_mannual_trigger))]
-pub async fn update_profile(uid: &String, option: Option<&PrfOption>, is_mannual_trigger: bool) -> Result<()> {
+async fn update_profile_inner(
+    uid: &String,
+    option: Option<&PrfOption>,
+    is_mannual_trigger: bool,
+) -> Result<ProfileUpdate> {
     let url_opt = should_update_profile(uid, is_mannual_trigger).await?;
 
     let profile_persisted = match url_opt {
@@ -250,12 +351,15 @@ pub async fn update_profile(uid: &String, option: Option<&PrfOption>, is_mannual
     };
     let profiles = Config::profiles().await;
     let is_current = profiles.latest_arc().current.as_ref() == Some(uid);
-    let should_refresh = is_current || (!profile_persisted && is_mannual_trigger);
+    let should_refresh = (is_current && profile_persisted) || (!profile_persisted && is_mannual_trigger);
 
     if should_refresh {
         logging!(debug, Type::Config, "[订阅更新] 更新内核配置");
         match CoreManager::global().update_config_with_force(is_mannual_trigger).await {
-            Ok(outcome) if outcome.is_valid() => announce(Refresh::Clash),
+            Ok(outcome) if outcome.is_valid() => {
+                announce(Refresh::Clash);
+                return Ok(ProfileUpdate::Applied);
+            }
             Ok(outcome @ (ValidationOutcome::Skipped { .. } | ValidationOutcome::Busy)) if !is_mannual_trigger => {
                 logging!(info, Type::Config, "[订阅更新] 本次配置刷新已跳过: {}", outcome);
             }
@@ -271,13 +375,92 @@ pub async fn update_profile(uid: &String, option: Option<&PrfOption>, is_mannual
                     message
                 };
                 logging!(error, Type::Config, "[订阅更新] 更新失败: {}", message);
-                handle::Handle::notice(NoticeStatus::UpdateFailed, message.as_str());
+                if is_mannual_trigger || !cfg!(windows) {
+                    handle::Handle::notice(NoticeStatus::UpdateFailed, message.as_str());
+                }
                 bail!(message);
             }
         }
     }
 
-    Ok(())
+    Ok(if profile_persisted {
+        ProfileUpdate::Saved
+    } else {
+        ProfileUpdate::Skipped
+    })
+}
+
+pub(crate) async fn update_scheduled_profile(uid: &String) -> Result<()> {
+    let _update = PROFILE_UPDATE_LOCK.lock().await;
+    let result = update_profile_inner(uid, None, false).await;
+    #[cfg(windows)]
+    {
+        use crate::core::notify::desktop::{ScheduledUpdateStatus, notify_scheduled_update};
+        let profiles = Config::profiles().await.latest_arc();
+        let Ok(profile) = profiles.get_item(uid) else {
+            return result.map(|_| ());
+        };
+        let name = profile.name.as_deref().unwrap_or(uid);
+        match result {
+            Ok(ProfileUpdate::Skipped) => return Ok(()),
+            Ok(ProfileUpdate::Saved) => {
+                let status = if profiles.current.as_ref() == Some(uid) {
+                    ScheduledUpdateStatus::SavedPending
+                } else {
+                    ScheduledUpdateStatus::Updated
+                };
+                notify_scheduled_update(name, status);
+            }
+            Ok(ProfileUpdate::Applied) => match reconnect_after_update(uid).await {
+                Ok(reconnected) => notify_scheduled_update(
+                    name,
+                    if reconnected {
+                        ScheduledUpdateStatus::Reconnected
+                    } else {
+                        ScheduledUpdateStatus::Updated
+                    },
+                ),
+                Err(error) => {
+                    notify_scheduled_update(name, ScheduledUpdateStatus::ReconnectFailed);
+                    return Err(error);
+                }
+            },
+            Err(error) => {
+                notify_scheduled_update(name, ScheduledUpdateStatus::UpdateFailed);
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    result.map(|_| ())
+}
+
+#[cfg(windows)]
+async fn reconnect_after_update(uid: &str) -> Result<bool> {
+    if !is_current_and_connected(uid).await {
+        return Ok(false);
+    }
+
+    let selection = Box::pin(crate::core::manager::region_selection::select_before_connect(true)).await;
+    // The user may have disconnected or switched profiles while nodes were being tested.
+    let _config_write = Config::lock_config_write().await;
+    if !is_current_and_connected(uid).await {
+        return Ok(false);
+    }
+    selection?;
+    handle::Handle::mihomo().close_all_connections().await?;
+    announce(Refresh::Proxies);
+    Ok(true)
+}
+
+#[cfg(windows)]
+async fn is_current_and_connected(uid: &str) -> bool {
+    use crate::core::manager::RunningMode;
+    let verge = Config::verge().await.data_arc();
+    (verge.enable_system_proxy.unwrap_or_default() || verge.enable_tun_mode.unwrap_or_default())
+        && !matches!(*CoreManager::global().get_running_mode(), RunningMode::NotRunning)
+        && Config::profiles().await.data_arc().current.as_deref() == Some(uid)
 }
 
 /// 增强配置
