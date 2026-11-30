@@ -1,10 +1,18 @@
 use crate::{config::Config, core::handle::Handle};
 use anyhow::{Context as _, Result, ensure};
 use futures::{StreamExt as _, stream};
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_yaml_ng::Value;
 use std::sync::LazyLock;
 use std::time::Duration;
-use tauri_plugin_mihomo::models::{Proxies, ProxyType};
+use tauri_plugin_mihomo::{
+    Mihomo,
+    models::{Proxies, Proxy, ProxyDelay, ProxyType},
+};
+
+// Keep the strict connection probe separate from subscription health checks.
+const YOUTUBE_CONNECTION_TEST: &str = "https://www.youtube.com/generate_204?cvr_connection_check=1";
+static CONNECTION_SELECTION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const REGIONS: [(&str, &str); 11] = [
     ("HK", r"香港|🇭🇰|\b(?:HK|HKG|Hong[ -]?Kong)\b"),
@@ -178,19 +186,58 @@ pub(crate) async fn current_default_node() -> Option<String> {
 }
 
 pub(crate) async fn select_before_connect(require_active_proxy: bool) -> Result<()> {
-    select_for_connection(require_active_proxy, None).await
+    validate_connection(super::CoreManager::global(), require_active_proxy).await
 }
 
 pub(super) async fn select_on_startup(manager: &super::CoreManager) -> Result<()> {
-    let generation = manager
-        .current_core_readiness_generation()
-        .context("No ready core for startup proxy selection")?;
-    tokio::time::timeout(
-        Duration::from_secs(15),
-        select_for_connection(true, Some((manager, generation))),
-    )
+    validate_connection(manager, true).await?;
+    clash_verge_logging::logging!(
+        info,
+        clash_verge_logging::Type::Core,
+        "Startup proxy selection verified"
+    );
+    Ok(())
+}
+
+async fn validate_connection(manager: &super::CoreManager, require_active_proxy: bool) -> Result<()> {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let _selection = CONNECTION_SELECTION.lock().await;
+        select_for_connection(require_active_proxy, manager).await
+    })
     .await
-    .context("Startup proxy selection timed out")?
+    .context("YouTube connection validation timed out")?
+}
+
+fn verified_youtube_delay(proxy: &Proxy, delay: u32) -> Option<u32> {
+    let latest = proxy
+        .extra
+        .get(YOUTUBE_CONNECTION_TEST)
+        .filter(|test| test.alive)?
+        .history
+        .last()?;
+    (delay > 0 && u32::from(latest.delay) == delay).then_some(delay)
+}
+
+async fn youtube_delay(mihomo: &Mihomo, name: &str) -> Result<u32> {
+    let name_encoded = utf8_percent_encode(name, NON_ALPHANUMERIC);
+    let path = format!("/proxies/{name_encoded}/delay");
+    let response = mihomo
+        .load_ctx()
+        .build_request(reqwest::Method::GET, &path)?
+        .query(&[
+            ("url", YOUTUBE_CONNECTION_TEST),
+            ("timeout", "3000"),
+            ("expected", "204"),
+        ])
+        .timeout(Duration::from_secs(4))
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<ProxyDelay>()
+        .await?;
+    // Mihomo can return a positive delay even if the HTTP status did not match.
+    let proxy = mihomo.get_proxy_by_name(name).await?;
+    verified_youtube_delay(&proxy, response.delay).context("The route did not return HTTP 204 from YouTube")
 }
 
 async fn wait_for_selection_api<T: Send, Fut>(mut probe: impl FnMut() -> Fut + Send) -> Result<T>
@@ -219,52 +266,49 @@ where
     .context("Mihomo selection API probe failed")
 }
 
-async fn select_for_connection(require_active_proxy: bool, startup: Option<(&super::CoreManager, u64)>) -> Result<()> {
+async fn select_for_connection(require_active_proxy: bool, manager: &super::CoreManager) -> Result<()> {
     let verge = Config::verge().await.latest_arc();
     let preferences = verge.preferred_regions.as_deref().unwrap_or_default();
     if require_active_proxy && !crate::core::notify::desktop::proxy_enabled(&verge) {
         return Ok(());
     }
 
+    let generation = manager
+        .current_core_readiness_generation()
+        .context("No ready core for proxy selection")?;
     let runtime = Config::runtime().await.latest_arc();
-    let Some(config) = runtime.config.as_ref() else {
-        ensure!(
-            startup.is_none(),
-            "No runtime configuration for startup proxy selection"
-        );
-        return Ok(());
-    };
+    let config = runtime
+        .config
+        .as_ref()
+        .context("No runtime configuration for proxy selection")?;
 
     let mihomo = Handle::mihomo();
-    let (base, proxies) = if startup.is_some() {
-        wait_for_selection_api(|| async {
-            let base = mihomo
-                .get_base_config()
-                .await
-                .context("Could not read Mihomo /configs")?;
-            let proxies = mihomo.get_proxies().await.context("Could not read Mihomo /proxies")?;
-            Ok((base, proxies))
-        })
-        .await?
-    } else {
-        (mihomo.get_base_config().await?, mihomo.get_proxies().await?)
-    };
-    let Some(root) = default_group(config, Some(&base.mode.to_string())) else {
-        return Ok(());
-    };
-    ensure!(
-        startup.is_none() || proxies.proxies.contains_key(root),
-        "Default proxy group is unavailable"
-    );
+    let (base, proxies) = wait_for_selection_api(|| async {
+        let base = mihomo
+            .get_base_config()
+            .await
+            .context("Could not read Mihomo /configs")?;
+        let proxies = mihomo.get_proxies().await.context("Could not read Mihomo /proxies")?;
+        Ok((base, proxies))
+    })
+    .await?;
+    let root = default_group(config, Some(&base.mode.to_string())).unwrap_or("DIRECT");
+    ensure!(proxies.proxies.contains_key(root), "Default proxy route is unavailable");
     let group_name = automatic_group(&proxies, root);
-    let Some(group) = proxies.proxies.get(group_name).filter(|group| {
+    if !proxies.proxies.get(group_name).is_some_and(|group| {
         matches!(
             group.proxy_type,
             ProxyType::Selector | ProxyType::URLTest | ProxyType::Fallback
         )
-    }) else {
+    }) {
+        youtube_delay(mihomo, root).await?;
+        ensure!(
+            manager.current_core_readiness_generation() == Some(generation)
+                && std::sync::Arc::ptr_eq(&runtime, &Config::runtime().await.latest_arc()),
+            "The core or its configuration changed during YouTube validation"
+        );
         return Ok(());
-    };
+    }
     let profiles = Config::profiles().await.latest_arc();
     let current = profiles.current.clone();
     let selected = profiles
@@ -273,15 +317,6 @@ async fn select_for_connection(require_active_proxy: bool, startup: Option<(&sup
         .and_then(|uid| profiles.get_item(uid).ok())
         .and_then(|item| item.selected.as_deref())
         .unwrap_or_default();
-    let test_url = group
-        .test_url
-        .as_deref()
-        .filter(|url| !url.is_empty())
-        .or(verge.default_latency_test.as_deref())
-        .filter(|url| !url.is_empty())
-        .unwrap_or("https://www.gstatic.com/generate_204");
-
-    let test_url = test_url.to_owned();
     let manual = if preferences.is_empty() { selected } else { &[] };
     let candidates = collect_candidates(&proxies, group_name, manual);
     let scores: Vec<_> = candidates
@@ -289,12 +324,9 @@ async fn select_for_connection(require_active_proxy: bool, startup: Option<(&sup
         .map(|name| ((*name).to_owned(), rank(name, preferences)))
         .collect();
     let best = stream::iter(scores)
-        .map(|(member, region)| {
-            let test_url = test_url.clone();
-            async move {
-                let result = mihomo.delay_proxy_by_name(&member, &test_url, 2_000).await.ok()?;
-                (result.delay > 0).then_some((region, result.delay, member))
-            }
+        .map(|(member, region)| async move {
+            let delay = youtube_delay(mihomo, &member).await.ok()?;
+            Some((region, delay, member))
         })
         .buffer_unordered(32)
         .filter_map(std::future::ready)
@@ -304,64 +336,47 @@ async fn select_for_connection(require_active_proxy: bool, startup: Option<(&sup
                 None => candidate,
             })
         })
-        .await;
-    if let Some((_, _, member)) = best {
+        .await
+        .context("No candidate returned HTTP 204 from YouTube")?;
+    let (_, _, member) = best;
+    {
         let verge = Config::verge().await.data_arc();
         let latest = Config::profiles().await.data_arc();
-        if latest.current == current
-            && verge.preferred_regions.as_deref().unwrap_or_default() == preferences
-            && (!require_active_proxy || crate::core::notify::desktop::proxy_enabled(&verge))
-            && (!preferences.is_empty()
-                || latest
-                    .current
-                    .as_ref()
-                    .and_then(|uid| latest.get_item(uid).ok())
-                    .and_then(|item| item.selected.as_deref())
-                    .unwrap_or_default()
-                    == selected)
-            && let Some(path) = candidates.get(member.as_str())
-        {
-            if let Some((manager, generation)) = startup {
-                ensure!(
-                    manager.current_core_readiness_generation() == Some(generation)
-                        && std::sync::Arc::ptr_eq(&runtime, &Config::runtime().await.latest_arc()),
-                    "The core or its configuration changed during startup proxy selection"
-                );
-            }
-            for (group, node) in path.iter().rev() {
-                mihomo.select_node_for_group(group, node).await?;
-            }
-            if let Some((manager, generation)) = startup {
-                let live = wait_for_selection_api(|| async {
-                    mihomo.get_proxies().await.context("Could not read Mihomo /proxies")
-                })
-                .await
-                .context("Could not verify the startup proxy selection")?;
-                ensure!(
-                    manager.current_core_readiness_generation() == Some(generation)
-                        && std::sync::Arc::ptr_eq(&runtime, &Config::runtime().await.latest_arc()),
-                    "The core or its configuration changed before startup proxy verification"
-                );
-                ensure!(
-                    active_node_name(&live, root) == Some(member.as_str()),
-                    "Startup proxy selection was not applied to the default group"
-                );
-                clash_verge_logging::logging!(
-                    info,
-                    clash_verge_logging::Type::Core,
-                    "Startup proxy selection verified"
-                );
-            }
-            return Ok(());
-        }
         ensure!(
-            startup.is_none(),
-            "The profile or region preferences changed during startup proxy selection"
+            latest.current == current
+                && verge.preferred_regions.as_deref().unwrap_or_default() == preferences
+                && (!require_active_proxy || crate::core::notify::desktop::proxy_enabled(&verge))
+                && (!preferences.is_empty()
+                    || latest
+                        .current
+                        .as_ref()
+                        .and_then(|uid| latest.get_item(uid).ok())
+                        .and_then(|item| item.selected.as_deref())
+                        .unwrap_or_default()
+                        == selected),
+            "The profile or region preferences changed during proxy selection"
         );
     }
     ensure!(
-        startup.is_none(),
-        "No reachable candidate was found for startup proxy selection"
+        manager.current_core_readiness_generation() == Some(generation)
+            && std::sync::Arc::ptr_eq(&runtime, &Config::runtime().await.latest_arc()),
+        "The core or its configuration changed during proxy selection"
+    );
+    let path = candidates
+        .get(member.as_str())
+        .context("The selected proxy path is unavailable")?;
+    for (group, node) in path.iter().rev() {
+        mihomo.select_node_for_group(group, node).await?;
+    }
+    let live =
+        wait_for_selection_api(|| async { mihomo.get_proxies().await.context("Could not read Mihomo /proxies") })
+            .await
+            .context("Could not verify the selected YouTube route")?;
+    ensure!(
+        manager.current_core_readiness_generation() == Some(generation)
+            && std::sync::Arc::ptr_eq(&runtime, &Config::runtime().await.latest_arc())
+            && active_node_name(&live, root) == Some(member.as_str()),
+        "The proxy route that passed the YouTube test was not applied"
     );
     Ok(())
 }
@@ -369,6 +384,32 @@ async fn select_for_connection(require_active_proxy: bool, startup: Option<(&sup
 #[cfg(test)]
 mod tests {
     use super::{default_group, rank};
+
+    #[test]
+    fn positive_delay_alone_does_not_confirm_youtube_reachability() -> anyhow::Result<()> {
+        let proxy = serde_json::from_value(serde_json::json!({
+            "type": "Http",
+            "extra": {
+                (super::YOUTUBE_CONNECTION_TEST): {
+                    "alive": false,
+                    "history": [{"delay": 45}, {"delay": 0}]
+                }
+            }
+        }))?;
+        assert_eq!(super::verified_youtube_delay(&proxy, 45), None);
+        let proxy = serde_json::from_value(serde_json::json!({
+            "type": "Http",
+            "extra": {
+                (super::YOUTUBE_CONNECTION_TEST): {
+                    "alive": true,
+                    "history": [{"delay": 0}, {"delay": 45}]
+                }
+            }
+        }))?;
+        assert_eq!(super::verified_youtube_delay(&proxy, 45), Some(45));
+        assert_eq!(super::verified_youtube_delay(&proxy, 12), None);
+        Ok(())
+    }
 
     #[tokio::test(start_paused = true)]
     async fn startup_selection_retries_until_the_configuration_endpoint_is_ready() -> anyhow::Result<()> {
