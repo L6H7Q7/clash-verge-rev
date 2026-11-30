@@ -42,36 +42,38 @@ const SettingPage = () => {
     <BasePage
       title={t('settings.page.title')}
       header={
-        <ButtonGroup
-          variant="contained"
-          aria-label={t('settings.page.actionsGroupLabel')}
-        >
-          <IconButton
-            size="medium"
-            color="inherit"
-            title={t('settings.page.actions.manual')}
-            onClick={toGithubDoc}
+        OS_PLATFORM !== 'win32' ? (
+          <ButtonGroup
+            variant="contained"
+            aria-label={t('settings.page.actionsGroupLabel')}
           >
-            <HelpOutlineRounded fontSize="inherit" />
-          </IconButton>
-          <IconButton
-            size="medium"
-            color="inherit"
-            title={t('settings.page.actions.telegram')}
-            onClick={toTelegramChannel}
-          >
-            <Telegram fontSize="inherit" />
-          </IconButton>
+            <IconButton
+              size="medium"
+              color="inherit"
+              title={t('settings.page.actions.manual')}
+              onClick={toGithubDoc}
+            >
+              <HelpOutlineRounded fontSize="inherit" />
+            </IconButton>
+            <IconButton
+              size="medium"
+              color="inherit"
+              title={t('settings.page.actions.telegram')}
+              onClick={toTelegramChannel}
+            >
+              <Telegram fontSize="inherit" />
+            </IconButton>
 
-          <IconButton
-            size="medium"
-            color="inherit"
-            title={t('settings.page.actions.github')}
-            onClick={toGithubRepo}
-          >
-            <GitHub fontSize="inherit" />
-          </IconButton>
-        </ButtonGroup>
+            <IconButton
+              size="medium"
+              color="inherit"
+              title={t('settings.page.actions.github')}
+              onClick={toGithubRepo}
+            >
+              <GitHub fontSize="inherit" />
+            </IconButton>
+          </ButtonGroup>
+        ) : undefined
       }
     >
       <Grid container spacing={1.5} columns={{ xs: 6, sm: 6, md: 12 }}>

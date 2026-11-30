@@ -11,6 +11,7 @@ import { copyClashEnv } from '@/services/cmds'
 import { supportedLanguages } from '@/services/i18n'
 import { mutate } from '@/services/mutate'
 import { showNotice } from '@/services/notice-service'
+import { appUpdatesEnabled } from '@/services/update'
 import getSystem from '@/utils/get-system'
 
 import { BackupViewer } from './mods/backup-viewer'
@@ -97,7 +98,7 @@ const SettingVergeBasic = ({ onError }: Props) => {
       <HotkeyViewer ref={hotkeyRef} />
       <MiscViewer ref={miscRef} />
       <LayoutViewer ref={layoutRef} />
-      <UpdateViewer ref={updateRef} />
+      {appUpdatesEnabled && <UpdateViewer ref={updateRef} />}
       <BackupViewer ref={backupRef} />
 
       <SettingItem label={t('settings.components.verge.basic.fields.language')}>

@@ -3,7 +3,8 @@
   "identifier": "io.github.clash-verge-rev.clash-verge-rev",
   "bundle": {
     "targets": ["nsis"],
-    "resources": ["resources", "windows-proxy-recovery.ps1"],
+    "resources": ["resources", "windows-proxy-recovery.ps1", "../LICENSE"],
+    "createUpdaterArtifacts": false,
     "windows": {
       "certificateThumbprint": null,
       "digestAlgorithm": "sha256",
@@ -21,6 +22,9 @@
         "template": "./packages/windows/installer.nsi"
       }
     }
+  },
+  "plugins": {
+    "updater": null
   },
   "app": {
     "windows": [],

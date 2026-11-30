@@ -62,6 +62,9 @@ pub async fn install_update(
     version: std::string::String,
     on_event: Channel<DownloadEvent>,
 ) -> CmdResult<bool> {
+    if !crate::core::updater::APP_UPDATES_ENABLED {
+        return Err("Application updates are unavailable on Windows".into());
+    }
     let version: String = version.into();
     SilentUpdater::global()
         .install_update(&app_handle, &version, |event| {
@@ -74,7 +77,9 @@ pub async fn install_update(
 #[tauri::command]
 #[specta::specta]
 pub fn cancel_update_download() {
-    SilentUpdater::global().cancel_download();
+    if crate::core::updater::APP_UPDATES_ENABLED {
+        SilentUpdater::global().cancel_download();
+    }
 }
 
 #[tauri::command]

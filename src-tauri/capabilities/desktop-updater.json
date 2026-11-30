@@ -1,0 +1,11 @@
+{
+  "identifier": "desktop-updater-capability",
+  "platforms": ["macOS", "linux"],
+  "webviews": ["main"],
+  "windows": ["main"],
+  "permissions": [
+    "updater:default",
+    "updater:allow-check",
+    "updater:allow-download-and-install"
+  ]
+}

@@ -10,6 +10,8 @@ use std::{
     time::Duration,
 };
 use tauri_plugin_updater::{Update, UpdaterExt as _};
+
+pub(crate) const APP_UPDATES_ENABLED: bool = !cfg!(windows);
 use tokio_util::sync::CancellationToken;
 
 pub struct SilentUpdater {

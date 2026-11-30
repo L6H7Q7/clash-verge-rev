@@ -200,6 +200,10 @@ async fn init_silent_updater() {
     use crate::core::SilentUpdater;
     use crate::core::handle::Handle;
 
+    if !crate::core::updater::APP_UPDATES_ENABLED {
+        return;
+    }
+
     logging!(debug, Type::Setup, "Initializing silent updater...");
 
     let app_handle = Handle::app_handle();

@@ -163,7 +163,7 @@ pub(super) async fn apply(config_write: &MutexGuard<'_, ()>, patch: Patch<'_>, e
     transaction.commit();
     match patch {
         Patch::Verge { patch, .. } => {
-            if patch.auto_check_update == Some(false) {
+            if crate::core::updater::APP_UPDATES_ENABLED && patch.auto_check_update == Some(false) {
                 SilentUpdater::global().discard_pending();
             }
             if effects.contains(&Effect::ClashConfig) {
