@@ -267,6 +267,14 @@ async fn init_core_manager(_reconnect: bool) -> bool {
         Err(error) => {
             #[cfg(windows)]
             if _reconnect {
+                let _config_write = Config::lock_config_write().await;
+                let verge = Config::verge().await;
+                verge.edit_draft(|draft| {
+                    draft.enable_system_proxy = Some(false);
+                    draft.enable_tun_mode = Some(false);
+                });
+                verge.apply();
+                Handle::refresh_verge();
                 crate::core::notify::desktop::notify_connection_failed();
             }
             logging!(error, Type::Setup, "core manager initialization failed: {error:#}");

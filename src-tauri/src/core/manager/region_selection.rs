@@ -1,8 +1,9 @@
 use crate::{config::Config, core::handle::Handle};
-use anyhow::Result;
+use anyhow::{Context as _, Result, ensure};
 use futures::{StreamExt as _, stream};
 use serde_yaml_ng::Value;
 use std::sync::LazyLock;
+use std::time::Duration;
 use tauri_plugin_mihomo::models::{Proxies, ProxyType};
 
 const REGIONS: [(&str, &str); 11] = [
@@ -105,7 +106,7 @@ fn collect_candidates<'a>(
             continue;
         };
         let Some(members) = proxy.all.as_deref() else {
-            if !path.is_empty() && active_node_name(proxies, name).is_some() {
+            if active_node_name(proxies, name).is_some() {
                 candidates.entry(name).or_insert(path);
             }
             continue;
@@ -177,6 +178,48 @@ pub(crate) async fn current_default_node() -> Option<String> {
 }
 
 pub(crate) async fn select_before_connect(require_active_proxy: bool) -> Result<()> {
+    select_for_connection(require_active_proxy, None).await
+}
+
+pub(super) async fn select_on_startup(manager: &super::CoreManager) -> Result<()> {
+    let generation = manager
+        .current_core_readiness_generation()
+        .context("No ready core for startup proxy selection")?;
+    tokio::time::timeout(
+        Duration::from_secs(15),
+        select_for_connection(true, Some((manager, generation))),
+    )
+    .await
+    .context("Startup proxy selection timed out")?
+}
+
+async fn wait_for_selection_api<T: Send, Fut>(mut probe: impl FnMut() -> Fut + Send) -> Result<T>
+where
+    Fut: std::future::Future<Output = Result<T>> + Send,
+{
+    use crate::utils::retry::{RetryError, RetryPolicy, retry};
+    use std::num::NonZeroUsize;
+
+    let attempts = NonZeroUsize::new(15).unwrap_or(NonZeroUsize::MIN);
+    tokio::time::timeout(
+        Duration::from_secs(3),
+        retry(RetryPolicy::fixed(attempts, Duration::from_millis(200)), |_| {
+            let probe = probe();
+            async move {
+                tokio::time::timeout(Duration::from_millis(400), probe)
+                    .await
+                    .context("Mihomo selection API probe timed out")
+                    .and_then(std::convert::identity)
+                    .map_err(RetryError::Retry)
+            }
+        }),
+    )
+    .await
+    .context("Mihomo selection API did not become ready within 3 seconds")?
+    .context("Mihomo selection API probe failed")
+}
+
+async fn select_for_connection(require_active_proxy: bool, startup: Option<(&super::CoreManager, u64)>) -> Result<()> {
     let verge = Config::verge().await.latest_arc();
     let preferences = verge.preferred_regions.as_deref().unwrap_or_default();
     if require_active_proxy && !crate::core::notify::desktop::proxy_enabled(&verge) {
@@ -185,15 +228,34 @@ pub(crate) async fn select_before_connect(require_active_proxy: bool) -> Result<
 
     let runtime = Config::runtime().await.latest_arc();
     let Some(config) = runtime.config.as_ref() else {
+        ensure!(
+            startup.is_none(),
+            "No runtime configuration for startup proxy selection"
+        );
         return Ok(());
     };
 
     let mihomo = Handle::mihomo();
-    let base = mihomo.get_base_config().await?;
+    let (base, proxies) = if startup.is_some() {
+        wait_for_selection_api(|| async {
+            let base = mihomo
+                .get_base_config()
+                .await
+                .context("Could not read Mihomo /configs")?;
+            let proxies = mihomo.get_proxies().await.context("Could not read Mihomo /proxies")?;
+            Ok((base, proxies))
+        })
+        .await?
+    } else {
+        (mihomo.get_base_config().await?, mihomo.get_proxies().await?)
+    };
     let Some(root) = default_group(config, Some(&base.mode.to_string())) else {
         return Ok(());
     };
-    let proxies = mihomo.get_proxies().await?;
+    ensure!(
+        startup.is_none() || proxies.proxies.contains_key(root),
+        "Default proxy group is unavailable"
+    );
     let group_name = automatic_group(&proxies, root);
     let Some(group) = proxies.proxies.get(group_name).filter(|group| {
         matches!(
@@ -259,17 +321,79 @@ pub(crate) async fn select_before_connect(require_active_proxy: bool) -> Result<
                     == selected)
             && let Some(path) = candidates.get(member.as_str())
         {
+            if let Some((manager, generation)) = startup {
+                ensure!(
+                    manager.current_core_readiness_generation() == Some(generation)
+                        && std::sync::Arc::ptr_eq(&runtime, &Config::runtime().await.latest_arc()),
+                    "The core or its configuration changed during startup proxy selection"
+                );
+            }
             for (group, node) in path.iter().rev() {
                 mihomo.select_node_for_group(group, node).await?;
             }
+            if let Some((manager, generation)) = startup {
+                let live = wait_for_selection_api(|| async {
+                    mihomo.get_proxies().await.context("Could not read Mihomo /proxies")
+                })
+                .await
+                .context("Could not verify the startup proxy selection")?;
+                ensure!(
+                    manager.current_core_readiness_generation() == Some(generation)
+                        && std::sync::Arc::ptr_eq(&runtime, &Config::runtime().await.latest_arc()),
+                    "The core or its configuration changed before startup proxy verification"
+                );
+                ensure!(
+                    active_node_name(&live, root) == Some(member.as_str()),
+                    "Startup proxy selection was not applied to the default group"
+                );
+                clash_verge_logging::logging!(
+                    info,
+                    clash_verge_logging::Type::Core,
+                    "Startup proxy selection verified"
+                );
+            }
+            return Ok(());
         }
+        ensure!(
+            startup.is_none(),
+            "The profile or region preferences changed during startup proxy selection"
+        );
     }
+    ensure!(
+        startup.is_none(),
+        "No reachable candidate was found for startup proxy selection"
+    );
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::{default_group, rank};
+
+    #[tokio::test(start_paused = true)]
+    async fn startup_selection_retries_until_the_configuration_endpoint_is_ready() -> anyhow::Result<()> {
+        let mut attempts = 0;
+        let snapshot = super::wait_for_selection_api(|| {
+            attempts += 1;
+            std::future::ready(if attempts < 3 {
+                Err(anyhow::anyhow!("configuration endpoint is not ready"))
+            } else {
+                Ok("loaded snapshot")
+            })
+        })
+        .await?;
+        assert_eq!(snapshot, "loaded snapshot");
+        assert_eq!(attempts, 3);
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn startup_selection_stops_waiting_when_the_endpoint_never_responds() {
+        let started = tokio::time::Instant::now();
+        let result = super::wait_for_selection_api(std::future::pending::<anyhow::Result<()>>).await;
+        assert!(result.is_err());
+        assert_eq!(started.elapsed(), std::time::Duration::from_secs(3));
+    }
 
     #[test]
     fn preference_rank_uses_selection_order_and_leaves_other_regions_last() {

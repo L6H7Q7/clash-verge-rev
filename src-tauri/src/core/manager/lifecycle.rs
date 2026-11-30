@@ -386,27 +386,32 @@ impl CoreManager {
             || async {
                 #[cfg(target_os = "windows")]
                 if _app_startup {
-                    clash_verge_logging::logging_error!(
-                        Type::Core,
-                        Box::pin(super::region_selection::select_before_connect(true)).await
-                    );
-                }
-                #[cfg(target_os = "windows")]
-                if defer_tun
-                    && crate::core::runstate::RUN_STATE.state().tun_capable()
-                    && Config::verge().await.latest_arc().enable_tun_mode.unwrap_or(false)
-                {
-                    let mihomo = Handle::mihomo();
-                    mihomo
-                        .patch_base_config(&serde_json::json!({ "tun": { "enable": true } }))
-                        .await?;
-                    anyhow::ensure!(mihomo.get_base_config().await?.tun.enable, "Mihomo did not enable TUN");
-                    Config::generate_file().await?;
+                    self.prepare_startup_connection(defer_tun).await?;
                 }
                 self.apply_proxy_after_start().await
             },
         )
         .await
+    }
+
+    #[cfg(windows)]
+    async fn prepare_startup_connection(&self, defer_tun: bool) -> Result<()> {
+        if !crate::core::notify::desktop::proxy_enabled(&Config::verge().await.latest_arc()) {
+            return Ok(());
+        }
+        Box::pin(super::region_selection::select_on_startup(self)).await?;
+        if defer_tun
+            && crate::core::runstate::RUN_STATE.state().tun_capable()
+            && Config::verge().await.latest_arc().enable_tun_mode.unwrap_or(false)
+        {
+            let mihomo = Handle::mihomo();
+            mihomo
+                .patch_base_config(&serde_json::json!({ "tun": { "enable": true } }))
+                .await?;
+            anyhow::ensure!(mihomo.get_base_config().await?.tun.enable, "Mihomo did not enable TUN");
+            Config::generate_file().await?;
+        }
+        Ok(())
     }
 
     #[tracing::instrument(skip_all, level = "info", fields(status = tracing::field::Empty, tun_disabled = false, readiness_generation = tracing::field::Empty))]
@@ -463,7 +468,12 @@ impl CoreManager {
             // Drop the guard last so an earlier failure cannot leave a running Sidecar unguarded.
             proxy_control::stop_guard().await;
             let result = async {
-                self.start_core_inner().await?;
+                #[cfg(windows)]
+                let defer_tun = matches!(*mode, RunningMode::NotRunning)
+                    && Config::verge().await.latest_arc().enable_tun_mode.unwrap_or(false);
+                #[cfg(not(windows))]
+                let defer_tun = false;
+                self.start_core_inner_with_tun_deferred(defer_tun).await?;
                 if !matches!(*self.get_running_mode(), RunningMode::Sidecar)
                     || self.current_core_readiness_generation().is_none()
                 {
@@ -472,6 +482,8 @@ impl CoreManager {
                 // A Sidecar that was already running never loaded this generation.
                 if matches!(*mode, RunningMode::NotRunning) {
                     Config::runtime().await.apply();
+                    #[cfg(windows)]
+                    self.prepare_startup_connection(defer_tun).await?;
                 }
                 tracing::Span::current().record("readiness_generation", self.current_core_readiness_generation());
                 self.apply_proxy_after_start().await
