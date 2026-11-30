@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { BaseDialog, BasePage, TooltipIcon } from '@/components/base'
 import { ProviderButton } from '@/components/proxy/provider-button'
 import { ProxyGroups } from '@/components/proxy/proxy-groups'
+import { useVerge } from '@/hooks/use-verge'
 import {
   useAppRefreshers,
   useClashConfigData,
@@ -28,6 +29,7 @@ const isMode = (value: unknown): value is Mode =>
 
 const ProxyPage = () => {
   const { t } = useTranslation()
+  const { manualProxySelectionDisabled } = useVerge()
 
   // 从 localStorage 恢复链式代理按钮状态
   const [isChainMode, setIsChainMode] = useState(() => {
@@ -186,6 +188,7 @@ const ProxyPage = () => {
           <Button
             size="small"
             variant={isChainMode ? 'contained' : 'outlined'}
+            disabled={manualProxySelectionDisabled && !isChainMode}
             onClick={onToggleChainMode}
             sx={{ ml: 1 }}
             startIcon={
@@ -203,7 +206,7 @@ const ProxyPage = () => {
     >
       <ProxyGroups
         mode={curMode ?? 'rule'}
-        isChainMode={isChainMode}
+        isChainMode={isChainMode && !manualProxySelectionDisabled}
         chainConfigData={chainConfigData}
         onExitChainMode={onExitChainMode}
       />
@@ -217,7 +220,7 @@ const ProxyPage = () => {
         onClose={() => setChainConfirmOpen(false)}
         onOk={() => {
           setChainConfirmOpen(false)
-          applyChainMode(true)
+          if (!manualProxySelectionDisabled) applyChainMode(true)
         }}
       >
         <Typography variant="body2">{chainWarning}</Typography>

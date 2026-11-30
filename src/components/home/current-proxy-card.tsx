@@ -596,15 +596,16 @@ export const CurrentProxyCard = () => {
     [getProfileStorageKey],
   )
 
-  const { handleSelectChange } = useProxySelection({
-    onSuccess: () => {
-      refreshProxy()
-    },
-    onError: (error) => {
-      console.error('代理切换失败', error)
-      refreshProxy()
-    },
-  })
+  const { handleSelectChange, manualProxySelectionDisabled } =
+    useProxySelection({
+      onSuccess: () => {
+        refreshProxy()
+      },
+      onError: (error) => {
+        console.error('代理切换失败', error)
+        refreshProxy()
+      },
+    })
 
   const mode = clashConfig?.mode?.toLowerCase() || 'rule'
   const isGlobalMode = mode === 'global'
@@ -981,7 +982,11 @@ export const CurrentProxyCard = () => {
                 size="small"
                 color="inherit"
                 onClick={handleCheckDelay}
-                disabled={isDirectMode || unsortedProxyOptions.length === 0}
+                disabled={
+                  manualProxySelectionDisabled ||
+                  isDirectMode ||
+                  unsortedProxyOptions.length === 0
+                }
                 aria-label={t(
                   'home.components.currentProxy.actions.refreshDelay',
                 )}

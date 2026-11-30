@@ -53,5 +53,7 @@ export const useVerge = () => {
     verge,
     mutateVerge,
     patchVerge,
+    manualProxySelectionDisabled:
+      OS_PLATFORM === 'win32' && !!verge?.preferred_regions?.length,
   }
 }

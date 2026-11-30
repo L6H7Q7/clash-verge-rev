@@ -372,10 +372,6 @@ impl CoreManager {
         let defer_tun = if _app_startup {
             let verge = Config::verge().await.latest_arc();
             verge.enable_tun_mode.unwrap_or(false)
-                && verge
-                    .preferred_regions
-                    .as_ref()
-                    .is_some_and(|regions| !regions.is_empty())
         } else {
             false
         };

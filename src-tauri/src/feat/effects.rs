@@ -75,6 +75,9 @@ verge_registry! {
     auto_connect_at_launch => NoEffect;
     auto_connect_use_tun => NoEffect;
     restore_proxy_on_crash => NoEffect;
+    #[cfg(windows)]
+    preferred_regions => [TrayMenu];
+    #[cfg(not(windows))]
     preferred_regions => NoEffect;
     enable_silent_start => NoEffect;
     enable_system_proxy => [SystemProxy, TrayMenu, TrayTooltip, TrayIcon];

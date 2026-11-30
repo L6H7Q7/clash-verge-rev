@@ -137,6 +137,28 @@ fn collect_candidates<'a>(
     candidates
 }
 
+fn automatic_group<'a>(proxies: &'a Proxies, root: &'a str) -> &'a str {
+    proxies
+        .proxies
+        .get(root)
+        .filter(|group| group.proxy_type == ProxyType::Selector)
+        .and_then(|group| group.now.as_deref())
+        .filter(|name| {
+            proxies
+                .proxies
+                .get(*name)
+                .is_some_and(|group| matches!(group.proxy_type, ProxyType::URLTest | ProxyType::Fallback))
+        })
+        .unwrap_or(root)
+}
+
+pub(crate) fn preferences_enabled(verge: &crate::config::IVerge) -> bool {
+    verge
+        .preferred_regions
+        .as_ref()
+        .is_some_and(|regions| !regions.is_empty())
+}
+
 pub(crate) fn region_code(name: &str) -> Option<&'static str> {
     REGION_PATTERNS
         .matches(name)
@@ -156,20 +178,23 @@ pub(crate) async fn current_default_node() -> Option<String> {
 
 pub(crate) async fn select_before_connect(require_active_proxy: bool) -> Result<()> {
     let verge = Config::verge().await.latest_arc();
-    let Some(preferences) = verge.preferred_regions.as_deref().filter(|regions| !regions.is_empty()) else {
-        return Ok(());
-    };
+    let preferences = verge.preferred_regions.as_deref().unwrap_or_default();
     if require_active_proxy && !crate::core::notify::desktop::proxy_enabled(&verge) {
         return Ok(());
     }
 
     let runtime = Config::runtime().await.latest_arc();
-    let Some(group_name) = runtime.config.as_ref().and_then(|config| default_group(config, None)) else {
+    let Some(config) = runtime.config.as_ref() else {
         return Ok(());
     };
 
     let mihomo = Handle::mihomo();
+    let base = mihomo.get_base_config().await?;
+    let Some(root) = default_group(config, Some(&base.mode.to_string())) else {
+        return Ok(());
+    };
     let proxies = mihomo.get_proxies().await?;
+    let group_name = automatic_group(&proxies, root);
     let Some(group) = proxies.proxies.get(group_name).filter(|group| {
         matches!(
             group.proxy_type,
@@ -195,7 +220,8 @@ pub(crate) async fn select_before_connect(require_active_proxy: bool) -> Result<
         .unwrap_or("https://www.gstatic.com/generate_204");
 
     let test_url = test_url.to_owned();
-    let candidates = collect_candidates(&proxies, group_name, selected);
+    let manual = if preferences.is_empty() { selected } else { &[] };
+    let candidates = collect_candidates(&proxies, group_name, manual);
     let scores: Vec<_> = candidates
         .keys()
         .map(|name| ((*name).to_owned(), rank(name, preferences)))
@@ -221,14 +247,16 @@ pub(crate) async fn select_before_connect(require_active_proxy: bool) -> Result<
         let verge = Config::verge().await.data_arc();
         let latest = Config::profiles().await.data_arc();
         if latest.current == current
+            && verge.preferred_regions.as_deref().unwrap_or_default() == preferences
             && (!require_active_proxy || crate::core::notify::desktop::proxy_enabled(&verge))
-            && latest
-                .current
-                .as_ref()
-                .and_then(|uid| latest.get_item(uid).ok())
-                .and_then(|item| item.selected.as_deref())
-                .unwrap_or_default()
-                == selected
+            && (!preferences.is_empty()
+                || latest
+                    .current
+                    .as_ref()
+                    .and_then(|uid| latest.get_item(uid).ok())
+                    .and_then(|item| item.selected.as_deref())
+                    .unwrap_or_default()
+                    == selected)
             && let Some(path) = candidates.get(member.as_str())
         {
             for (group, node) in path.iter().rev() {
@@ -250,6 +278,8 @@ mod tests {
         assert_eq!(rank("🇺🇸 美国 03", &order), 1);
         assert_eq!(rank("Singapore 01", &order), 2);
         assert_eq!(rank("Bonus 01", &order), 2);
+        assert_eq!(rank("🇯🇵 Osaka 02", &[]), 0);
+        assert_eq!(rank("🇭🇰 Hong Kong 01", &[]), 0);
     }
 
     #[test]
@@ -275,6 +305,25 @@ mod tests {
         let nodes = super::collect_candidates(&proxies, "Default", &selected);
         assert!(!nodes.contains_key("Japan"));
         assert_eq!(nodes.get("France"), Some(&vec![("Default", "Nested")]));
+        Ok(())
+    }
+
+    #[test]
+    fn selection_stays_inside_the_current_automatic_group() -> anyhow::Result<()> {
+        let proxies = serde_json::from_value(serde_json::json!({
+            "proxies": {
+                "Default": { "type": "Selector", "now": "Automatic", "all": ["Automatic", "Japan"] },
+                "Automatic": { "type": "URLTest", "all": ["US", "HK"] },
+                "Japan": { "type": "Http" },
+                "US": { "type": "Http" },
+                "HK": { "type": "Http" }
+            }
+        }))?;
+        let group = super::automatic_group(&proxies, "Default");
+        assert_eq!(group, "Automatic");
+        let nodes = super::collect_candidates(&proxies, group, &[]);
+        assert!(!nodes.contains_key("Japan"));
+        assert_eq!(nodes.get("US"), Some(&vec![("Automatic", "US")]));
         Ok(())
     }
 

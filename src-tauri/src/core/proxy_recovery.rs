@@ -44,6 +44,8 @@ async fn run(action: &str, arguments: &[&str]) -> Result<()> {
             .arg(script)
             .args(["-Action", action, "-DataDir"])
             .arg(data)
+            .arg("-LauncherPath")
+            .arg(executable)
             .args(arguments.iter().map(OsStr::new))
             .output(),
     )

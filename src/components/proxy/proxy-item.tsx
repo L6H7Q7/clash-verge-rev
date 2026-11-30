@@ -69,9 +69,10 @@ export const ProxyItem = (props: Props) => {
         dense
         disabled={unresolved}
         selected={!unresolved && selected}
-        onClick={unresolved ? undefined : () => onClick?.(member)}
+        disableRipple={!onClick}
+        onClick={unresolved || !onClick ? undefined : () => onClick(member)}
         sx={[
-          { borderRadius: 1 },
+          { borderRadius: 1, cursor: onClick ? undefined : 'default' },
           ({ palette: { mode, primary } }) => {
             const bgcolor = mode === 'light' ? '#ffffff' : '#24252f'
             const selectColor = mode === 'light' ? primary.main : primary.light

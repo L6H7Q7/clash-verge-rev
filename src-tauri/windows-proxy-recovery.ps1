@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)][ValidateSet('Register', 'Unregister', 'Prepare', 'Complete', 'Restore', 'Recover', 'Watch')]
     [string]$Action,
     [Parameter(Mandatory)][string]$DataDir,
+    [string]$LauncherPath,
     [int]$OwnerPid,
     [string]$ProxyTarget,
     [string]$PacTarget,
@@ -212,11 +213,13 @@ function Restore-OwnedProxy([switch]$OnlyStale) {
 
 function Register-RecoveryTask {
     $task = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue
-    $powershell = Join-Path $PSHOME 'powershell.exe'
-    $arguments = "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File `"$PSCommandPath`" -Action Watch -DataDir `"$DataDir`""
+    if (-not $LauncherPath -or -not [IO.File]::Exists($LauncherPath)) {
+        throw 'The CVR recovery launcher is missing.'
+    }
+    $arguments = '--proxy-recovery-watch "{0}" "{1}"' -f $PSCommandPath, $DataDir
     if ($task -and $task.Actions.Count -eq 1 -and
-        $task.Actions[0].Execute -eq $powershell -and $task.Actions[0].Arguments -ceq $arguments) { return }
-    $taskAction = New-ScheduledTaskAction -Execute $powershell -Argument $arguments
+        $task.Actions[0].Execute -eq $LauncherPath -and $task.Actions[0].Arguments -ceq $arguments) { return }
+    $taskAction = New-ScheduledTaskAction -Execute $LauncherPath -Argument $arguments
     $principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited
     $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $taskAction -Principal $principal -Settings $settings -Force | Out-Null
@@ -236,6 +239,7 @@ try {
                 Stop-ScheduledTask -TaskName $taskName -TaskPath '\'
                 Unregister-ScheduledTask -TaskName $taskName -TaskPath '\' -Confirm:$false
             }
+            Invoke-Locked { [IO.File]::Delete($readyPath) }
         }
         'Prepare' {
             $owner = Get-CurrentOwner
@@ -298,11 +302,22 @@ public static class CvrProcessWait {
                 } else {
                     try {
                         if (Get-Owner $record) {
-                            $watcherProcess = Get-Process -Id $PID
-                            Write-Json $readyPath @{
-                                owner = $record.started; pid = $PID; started = $watcherProcess.StartTime.ToUniversalTime().Ticks.ToString()
+                            $ready = Invoke-Locked {
+                                if (-not (Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue)) {
+                                    return $false
+                                }
+                                $watcherProcess = Get-Process -Id $PID
+                                Write-Json $readyPath @{
+                                    owner = $record.started; pid = $PID; started = $watcherProcess.StartTime.ToUniversalTime().Ticks.ToString()
+                                }
+                                return $true
                             }
-                            if ([CvrProcessWait]::WaitForSingleObject($handle, [uint32]::MaxValue) -ne 0) {
+                            if (-not $ready) { return }
+                            do {
+                                $wait = [CvrProcessWait]::WaitForSingleObject($handle, 250)
+                                if ($wait -eq 258 -and -not [IO.File]::Exists($readyPath)) { return }
+                            } while ($wait -eq 258)
+                            if ($wait -ne 0) {
                                 throw 'Waiting on the CVR process failed.'
                             }
                         }

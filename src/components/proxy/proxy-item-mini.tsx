@@ -41,7 +41,8 @@ export const ProxyItemMini = (props: Props) => {
       dense
       disabled={unresolved}
       selected={!unresolved && selected}
-      onClick={unresolved ? undefined : () => onClick?.(member)}
+      disableRipple={!onClick}
+      onClick={unresolved || !onClick ? undefined : () => onClick(member)}
       sx={[
         {
           height: 56,
@@ -50,6 +51,7 @@ export const ProxyItemMini = (props: Props) => {
           pr: 1,
           justifyContent: 'space-between',
           alignItems: 'center',
+          cursor: onClick ? undefined : 'default',
         },
         ({ palette: { mode, primary } }) => {
           const bgcolor = mode === 'light' ? '#ffffff' : '#24252f'

@@ -21,7 +21,21 @@ pub async fn patch_verge(patch: &IVerge, not_save_file: bool) -> Result<()> {
     let config_write = Config::lock_config_write().await;
     #[cfg(windows)]
     let was_connected = proxy_connection_requested(patch).await;
+    #[cfg(windows)]
+    let connecting = was_connected == Some(false)
+        && (patch.enable_system_proxy == Some(true) || patch.enable_tun_mode == Some(true));
+    #[cfg(windows)]
+    if connecting {
+        select_proxy_for_preferences(false).await;
+    }
     let result = apply_verge_patch_locked(&config_write, patch, not_save_file).await;
+    #[cfg(windows)]
+    if result.is_ok() && patch.preferred_regions.is_some() {
+        crate::config::profiles::supersede_selected_activation();
+        if !connecting {
+            select_proxy_for_preferences(true).await;
+        }
+    }
     drop(config_write);
     #[cfg(windows)]
     if result.is_err()
@@ -50,6 +64,21 @@ pub async fn patch_verge(patch: &IVerge, not_save_file: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(windows)]
+async fn select_proxy_for_preferences(require_active_proxy: bool) {
+    use crate::core::notify::{Refresh, announce};
+    use clash_verge_logging::{Type, logging_error};
+
+    logging_error!(
+        Type::Core,
+        Box::pin(crate::core::manager::region_selection::select_before_connect(
+            require_active_proxy
+        ))
+        .await
+    );
+    announce(Refresh::Proxies);
 }
 
 #[cfg(windows)]

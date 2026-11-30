@@ -907,6 +907,10 @@ async fn activate_selected_nodes_worker(
     repair: SelectionRepair,
     mut first_pass_done: FirstPassSignal,
 ) -> Result<()> {
+    #[cfg(windows)]
+    if crate::core::manager::region_selection::preferences_enabled(&Config::verge().await.data_arc()) {
+        return Ok(());
+    }
     let first_snapshot = fetch_proxies_with_timeout().await?;
     if !is_activation_current(generation) {
         return Ok(());

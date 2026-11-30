@@ -36,7 +36,7 @@ interface RenderProps {
   onLocation: (group: IRenderItem['group']) => void
   onCheckAll: (groupName: string) => void
   onHeadState: (groupName: string, patch: Partial<HeadState>) => void
-  onChangeProxy: (
+  onChangeProxy?: (
     group: IRenderItem['group'],
     member: ResolvedProxyMember,
   ) => void
@@ -82,7 +82,9 @@ export const ProxyRender = memo(function ProxyRender(props: RenderProps) {
         member={occurrence.member}
         selected={group.now === occurrence.member.ref.name}
         showType={showType}
-        onClick={(nextMember) => onChangeProxy(group, nextMember)}
+        onClick={
+          onChangeProxy && ((nextMember) => onChangeProxy(group, nextMember))
+        }
       />
     ))
   }, [type, memberCol, item.key, group, showType, onChangeProxy])
@@ -265,7 +267,9 @@ export const ProxyRender = memo(function ProxyRender(props: RenderProps) {
         selected={group.now === member?.member.ref.name}
         showType={headState?.showType}
         sx={{ py: 0, pl: 2 }}
-        onClick={(nextMember) => onChangeProxy(group, nextMember)}
+        onClick={
+          onChangeProxy && ((nextMember) => onChangeProxy(group, nextMember))
+        }
       />
     )
   }

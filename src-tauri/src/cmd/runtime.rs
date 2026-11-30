@@ -103,6 +103,12 @@ pub async fn get_runtime_proxy_chain_config(
 pub async fn update_proxy_chain_config_in_runtime(
     proxy_chain_config: Option<crate::ipc::YamlValue>,
 ) -> CmdResult<crate::core::validate::ValidationOutcome> {
+    #[cfg(windows)]
+    if proxy_chain_config.is_some()
+        && crate::core::manager::region_selection::preferences_enabled(&Config::verge().await.data_arc())
+    {
+        return Err("Manual node selection is disabled while region preferences are enabled".into());
+    }
     let proxy_chain_config = proxy_chain_config.map(|value| value.0);
     CoreManager::global()
         .update_runtime_config(|d| d.update_proxy_chain_config(proxy_chain_config))

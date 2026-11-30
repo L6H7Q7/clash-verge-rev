@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest'
 import { useProxySelection } from './use-proxy-selection'
 
 const record = vi.hoisted(() => vi.fn())
+const config = vi.hoisted(() => ({ manualProxySelectionDisabled: false }))
 vi.mock('react', () => ({
   useCallback: (callback: unknown) => callback,
   useRef: (current: unknown) => ({ current }),
@@ -12,7 +13,9 @@ vi.mock('@/hooks/use-record-selection', () => ({
   useRecordSelection: () => record,
   useForgetSelection: () => vi.fn(),
 }))
-vi.mock('@/hooks/use-verge', () => ({ useVerge: () => ({ verge: {} }) }))
+vi.mock('@/hooks/use-verge', () => ({
+  useVerge: () => ({ verge: {}, ...config }),
+}))
 vi.mock('tauri-plugin-mihomo-api', () => ({
   selectNodeForGroup: vi.fn(),
   unfixedProxy: vi.fn(),
@@ -48,4 +51,16 @@ it('applies and records independent group selections while another group is pend
     expect(record).toHaveBeenCalledWith('Group A', 'Node A'),
   )
   expect(firstSuccess).toHaveBeenCalledOnce()
+})
+
+it('does not send manual selections while region preferences are active', () => {
+  vi.mocked(selectNodeForGroup).mockClear()
+  config.manualProxySelectionDisabled = true
+  try {
+    const selection = useProxySelection()
+    selection.changeProxy('Automatic', 'Hong Kong')
+    expect(selectNodeForGroup).not.toHaveBeenCalled()
+  } finally {
+    config.manualProxySelectionDisabled = false
+  }
 })

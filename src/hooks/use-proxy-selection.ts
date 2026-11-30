@@ -49,7 +49,9 @@ interface ProxyChangeRequest {
 export const useProxySelection = (options: ProxySelectionOptions = {}) => {
   const recordSelection = useRecordSelection()
   const forgetSelection = useForgetSelection()
-  const { verge } = useVerge()
+  const { verge, manualProxySelectionDisabled } = useVerge()
+  const manualSelectionDisabledRef = useRef(manualProxySelectionDisabled)
+  manualSelectionDisabledRef.current = manualProxySelectionDisabled
   const pendingRequestRef = useRef<ProxyChangeRequest | null>(null)
   const isProcessingRef = useRef(false)
 
@@ -69,6 +71,7 @@ export const useProxySelection = (options: ProxySelectionOptions = {}) => {
 
   const executeChange = useCallback(
     async (request: ProxyChangeRequest) => {
+      if (manualSelectionDisabledRef.current) return
       const { groupName, proxyName, previousProxy, fixed } = request
       const isFixedProxy = fixed === proxyName
       if (isFixedProxy) {
@@ -178,5 +181,6 @@ export const useProxySelection = (options: ProxySelectionOptions = {}) => {
     changeProxy,
     handleSelectChange,
     handleProxyGroupChange,
+    manualProxySelectionDisabled,
   }
 }

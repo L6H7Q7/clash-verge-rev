@@ -48,6 +48,10 @@ async fn record_switched_node(group_name: &str, proxy_name: &str) {
 }
 
 pub async fn switch_proxy_node(group_name: &str, proxy_name: &str) {
+    #[cfg(windows)]
+    if crate::core::manager::region_selection::preferences_enabled(&Config::verge().await.data_arc()) {
+        return;
+    }
     match handle::Handle::mihomo()
         .select_node_for_group(group_name, proxy_name)
         .await
