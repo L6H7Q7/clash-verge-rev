@@ -467,7 +467,6 @@ fn create_subcreate_proxy_menu_item(
     proxy_mode: &str,
     proxy_group_order_map: Option<HashMap<String, usize>>,
     proxy_nodes_data: Option<Proxies>,
-    allow_manual_selection: bool,
 ) -> Vec<Submenu<Wry>> {
     let proxy_submenus: Vec<Submenu<Wry>> = {
         let mut submenus: Vec<(String, usize, Submenu<Wry>)> = Vec::new();
@@ -509,16 +508,9 @@ fn create_subcreate_proxy_menu_item(
 
                         let display_text = format!("{}   | {}", proxy_str, delay_text);
 
-                        CheckMenuItem::with_id(
-                            app_handle,
-                            item_id,
-                            display_text,
-                            allow_manual_selection,
-                            is_selected,
-                            None::<&str>,
-                        )
-                        .map_err(|e| logging!(warn, Type::Tray, "Failed to create proxy menu item: {}", e))
-                        .ok()
+                        CheckMenuItem::with_id(app_handle, item_id, display_text, true, is_selected, None::<&str>)
+                            .map_err(|e| logging!(warn, Type::Tray, "Failed to create proxy menu item: {}", e))
+                            .ok()
                     })
                     .collect();
 
@@ -651,10 +643,6 @@ async fn create_tray_menu(
         .as_deref()
         .unwrap_or("default");
     let include_proxy_groups = options.include_proxy_groups && tray_proxy_groups_display_mode != "disable";
-    #[cfg(windows)]
-    let allow_manual_selection = !crate::core::manager::region_selection::preferences_enabled(&verge_settings);
-    #[cfg(not(windows))]
-    let allow_manual_selection = true;
 
     let proxy_group_order_map = runtime_proxy_groups_order;
 
@@ -738,13 +726,8 @@ async fn create_tray_menu(
     )?;
 
     let (proxies_menu, inline_proxy_items) = if include_proxy_groups {
-        let proxy_sub_menus = create_subcreate_proxy_menu_item(
-            app_handle,
-            current_proxy_mode,
-            proxy_group_order_map,
-            proxy_nodes_data,
-            allow_manual_selection,
-        );
+        let proxy_sub_menus =
+            create_subcreate_proxy_menu_item(app_handle, current_proxy_mode, proxy_group_order_map, proxy_nodes_data);
 
         match tray_proxy_groups_display_mode {
             "default" => create_proxy_menu_item(app_handle, false, proxy_sub_menus, &texts.proxies)?,

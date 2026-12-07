@@ -87,8 +87,6 @@ pub struct IVerge {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_connect_use_tun: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub restore_proxy_on_crash: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub preferred_regions: Option<Vec<std::string::String>>,
 
     pub enable_silent_start: Option<bool>,
@@ -285,6 +283,10 @@ impl IVerge {
         };
 
         let mut needs_fix = false;
+        if let Some(regions) = config.preferred_regions.as_mut().filter(|regions| regions.len() > 1) {
+            regions.truncate(1);
+            needs_fix = true;
+        }
 
         if let Some(ref core) = config.clash_core {
             let core_str = core.trim();
@@ -480,14 +482,15 @@ impl IVerge {
         patch!(update_profile_before_connect);
         patch!(auto_connect_at_launch);
         patch!(auto_connect_use_tun);
-        patch!(restore_proxy_on_crash);
         #[cfg(windows)]
         if patch.enable_tun_mode == Some(true) {
             self.auto_connect_use_tun = Some(true);
         } else if patch.enable_system_proxy == Some(true) {
             self.auto_connect_use_tun = Some(false);
         }
-        patch!(preferred_regions);
+        if let Some(regions) = patch.preferred_regions.as_ref() {
+            self.preferred_regions = Some(regions.iter().take(1).cloned().collect());
+        }
         patch!(enable_silent_start);
         patch!(enable_hover_jump_navigator);
         patch!(hover_jump_navigator_delay);

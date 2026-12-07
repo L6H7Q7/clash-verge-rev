@@ -70,9 +70,6 @@ async fn resolve_setup() {
         if config_initialized {
             let verge = Config::verge().await;
             let settings = verge.data_arc();
-            if settings.restore_proxy_on_crash.unwrap_or_default() {
-                logging_error!(Type::Setup, crate::core::proxy_recovery::configure(true).await);
-            }
             let previous_active = crate::core::notify::desktop::proxy_enabled(&settings);
             let auto_connect = settings.auto_connect_at_launch.unwrap_or(previous_active);
             let has_profile = Config::profiles().await.data_arc().current.is_some();

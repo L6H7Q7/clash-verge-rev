@@ -16,15 +16,14 @@
         "systemProxy": "系统代理"
       },
       "tooltips": {
-        "preferredRegions": "按优先顺序选择地区，用于启动时恢复系统代理或 TUN。",
+        "preferredRegions": "只选一个地区，仅在该地区测速 ChatGPT。全部失败时只提醒，不自动切换。",
         "updateProfileBeforeConnect": "启动时如果会恢复系统代理或 TUN，先更新当前订阅，失败时使用缓存。",
         "silentStart": "程序启动时以后台模式运行，不显示程序面板"
       },
       "fields": {
         "autoConnectAtLaunch": "打开应用后自动连接",
-        "restoreProxyOnCrash": "意外退出后恢复系统代理",
         "preferredRegions": "地区偏好",
-        "noPreferredRegions": "未选择",
+        "noPreferredRegions": "关闭",
         "updateProfileBeforeConnect": "启动时先更新订阅",
         "autoLaunch": "开机自启",
         "silentStart": "静默启动"

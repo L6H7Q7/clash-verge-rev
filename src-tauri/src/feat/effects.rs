@@ -74,9 +74,8 @@ verge_registry! {
     update_profile_before_connect => NoEffect;
     auto_connect_at_launch => NoEffect;
     auto_connect_use_tun => NoEffect;
-    restore_proxy_on_crash => NoEffect;
     #[cfg(windows)]
-    preferred_regions => [TrayMenu];
+    preferred_regions => [ClashConfig, TrayMenu];
     #[cfg(not(windows))]
     preferred_regions => NoEffect;
     enable_silent_start => NoEffect;

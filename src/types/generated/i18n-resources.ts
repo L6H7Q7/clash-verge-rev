@@ -1383,7 +1383,6 @@ export interface TranslationResources {
             autoLaunch: string
             noPreferredRegions: string
             preferredRegions: string
-            restoreProxyOnCrash: string
             silentStart: string
             updateProfileBeforeConnect: string
           }

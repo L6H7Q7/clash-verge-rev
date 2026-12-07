@@ -36,7 +36,12 @@ pub async fn patch_verge(patch: &IVerge, not_save_file: bool) -> Result<()> {
     #[cfg(windows)]
     if result.is_ok() && patch.preferred_regions.is_some() {
         crate::config::profiles::supersede_selected_activation();
-        if !connecting {
+        if !connecting
+            && patch
+                .preferred_regions
+                .as_ref()
+                .is_some_and(|regions| !regions.is_empty())
+        {
             refresh_proxy_for_preferences().await;
         }
     }
@@ -75,10 +80,11 @@ async fn refresh_proxy_for_preferences() {
     use crate::core::notify::{Refresh, announce};
     use clash_verge_logging::{Type, logging_error};
 
-    logging_error!(
-        Type::Core,
-        Box::pin(crate::core::manager::region_selection::select_before_connect(true)).await
-    );
+    let result = Box::pin(crate::core::manager::region_selection::select_before_connect(true)).await;
+    if result.is_err() {
+        crate::core::notify::desktop::notify_connection_failed();
+    }
+    logging_error!(Type::Core, result);
     announce(Refresh::Proxies);
 }
 
@@ -100,10 +106,6 @@ pub(super) async fn apply_verge_patch_locked(
     patch: &IVerge,
     not_save_file: bool,
 ) -> Result<()> {
-    #[cfg(windows)]
-    if let Some(enabled) = patch.restore_proxy_on_crash {
-        crate::core::proxy_recovery::configure(enabled).await?;
-    }
     super::executor::apply(
         _config_write,
         super::executor::Patch::Verge {

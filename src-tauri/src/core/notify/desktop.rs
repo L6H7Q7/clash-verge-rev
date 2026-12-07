@@ -73,13 +73,18 @@ pub(crate) async fn notify_connected() {
             || clash_verge_i18n::t!("notifications.connection.unknownProfile"),
             Cow::Borrowed,
         );
-    let node = tokio::time::timeout(
-        std::time::Duration::from_secs(2),
-        crate::core::manager::region_selection::current_default_node(),
+    let node = match tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        crate::core::manager::region_selection::recheck_active_route(),
     )
     .await
-    .ok()
-    .flatten();
+    {
+        Ok(Ok(node)) => node,
+        _ => {
+            notify_connection_failed();
+            return;
+        }
+    };
     if !proxy_enabled(&crate::config::Config::verge().await.data_arc())
         || crate::config::Config::profiles().await.data_arc().current != profiles.current
     {

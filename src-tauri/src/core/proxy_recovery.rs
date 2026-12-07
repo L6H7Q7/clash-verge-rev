@@ -1,10 +1,16 @@
 use crate::utils::dirs;
 use anyhow::{Context as _, Result, ensure};
-use std::{ffi::OsStr, path::PathBuf, time::Duration};
+use parking_lot::Mutex;
+use std::{path::PathBuf, process::Stdio, time::Duration};
 
 const SCRIPT_NAME: &str = "windows-proxy-recovery.ps1";
 const SCRIPT: &[u8] = include_bytes!("../../windows-proxy-recovery.ps1");
 const RECORD: &str = "proxy-recovery.json";
+static SESSION_ENDING: Mutex<bool> = Mutex::new(false);
+
+pub(crate) fn begin_session_end() {
+    *SESSION_ENDING.lock() = true;
+}
 
 async fn run(action: &str, arguments: &[&str]) -> Result<()> {
     let data = dirs::app_home_dir()?;
@@ -28,11 +34,19 @@ async fn run(action: &str, arguments: &[&str]) -> Result<()> {
     };
     let windows = std::env::var_os("SystemRoot").context("SystemRoot is unavailable")?;
     let powershell = PathBuf::from(windows).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-    let output = tokio::time::timeout(
-        Duration::from_secs(30),
+    let child = {
+        // A shutdown request and the decision to spawn PowerShell share this lock.
+        let session_ending = SESSION_ENDING.lock();
+        if *session_ending {
+            ensure!(action != "Prepare", "Windows session is ending");
+            return Ok(());
+        }
         tokio::process::Command::new(powershell)
             .creation_flags(0x0800_0000)
             .kill_on_drop(true)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .args([
                 "-NoLogo",
                 "-NoProfile",
@@ -44,13 +58,12 @@ async fn run(action: &str, arguments: &[&str]) -> Result<()> {
             .arg(script)
             .args(["-Action", action, "-DataDir"])
             .arg(data)
-            .arg("-LauncherPath")
-            .arg(executable)
-            .args(arguments.iter().map(OsStr::new))
-            .output(),
-    )
-    .await
-    .context("Windows proxy recovery timed out")??;
+            .args(arguments)
+            .spawn()?
+    };
+    let output = tokio::time::timeout(Duration::from_secs(30), child.wait_with_output())
+        .await
+        .context("Windows proxy recovery timed out")??;
     ensure!(
         output.status.success(),
         "Windows proxy recovery {action} failed: {}",
@@ -59,11 +72,7 @@ async fn run(action: &str, arguments: &[&str]) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn configure(enabled: bool) -> Result<()> {
-    run(if enabled { "Register" } else { "Unregister" }, &[]).await
-}
-
-pub(super) async fn prepare(proxy: &str, pac: &str, monitor: bool) -> Result<()> {
+pub(super) async fn prepare(proxy: &str, pac: &str) -> Result<()> {
     let owner = std::process::id().to_string();
     let mut args = vec!["-OwnerPid", &owner];
     if !proxy.is_empty() {
@@ -71,9 +80,6 @@ pub(super) async fn prepare(proxy: &str, pac: &str, monitor: bool) -> Result<()>
     }
     if !pac.is_empty() {
         args.extend(["-PacTarget", pac]);
-    }
-    if monitor {
-        args.push("-Monitor");
     }
     run("Prepare", &args).await
 }
@@ -90,8 +96,5 @@ pub(crate) async fn restore() -> Result<()> {
 }
 
 pub(crate) async fn recover_stale() -> Result<()> {
-    if tokio::fs::try_exists(dirs::app_home_dir()?.join(RECORD)).await? {
-        run("Recover", &[]).await?;
-    }
-    Ok(())
+    run("Recover", &[]).await
 }

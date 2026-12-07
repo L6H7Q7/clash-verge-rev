@@ -1,13 +1,11 @@
 ﻿[CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Register', 'Unregister', 'Prepare', 'Complete', 'Restore', 'Recover', 'Watch')]
+    [Parameter(Mandatory)][ValidateSet('Prepare', 'Complete', 'Restore', 'Recover')]
     [string]$Action,
     [Parameter(Mandatory)][string]$DataDir,
-    [string]$LauncherPath,
     [int]$OwnerPid,
     [string]$ProxyTarget,
-    [string]$PacTarget,
-    [switch]$Monitor
+    [string]$PacTarget
 )
 
 $ErrorActionPreference = 'Stop'
@@ -211,36 +209,18 @@ function Restore-OwnedProxy([switch]$OnlyStale) {
     }
 }
 
-function Register-RecoveryTask {
+function Remove-LegacyRecoveryTask {
     $task = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue
-    if (-not $LauncherPath -or -not [IO.File]::Exists($LauncherPath)) {
-        throw 'The CVR recovery launcher is missing.'
-    }
-    $arguments = '--proxy-recovery-watch "{0}" "{1}"' -f $PSCommandPath, $DataDir
     if ($task -and $task.Actions.Count -eq 1 -and
-        $task.Actions[0].Execute -eq $LauncherPath -and $task.Actions[0].Arguments -ceq $arguments) { return }
-    $taskAction = New-ScheduledTaskAction -Execute $LauncherPath -Argument $arguments
-    $principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited
-    $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-    Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $taskAction -Principal $principal -Settings $settings -Force | Out-Null
+        $task.Actions[0].Arguments -like '--proxy-recovery-watch *') {
+        Stop-ScheduledTask -InputObject $task -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -InputObject $task -Confirm:$false
+    }
+    Invoke-Locked { [IO.File]::Delete($readyPath) }
 }
 
 try {
     switch ($Action) {
-        'Register' {
-            Register-RecoveryTask
-            $record = Read-Json $recordPath
-            if ((Get-Owner $record) -and (Get-ScheduledTask -TaskName $taskName -TaskPath '\').State -ne 'Running') {
-                Start-ScheduledTask -TaskName $taskName -TaskPath '\'
-            }
-        }
-        'Unregister' {
-            if (Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue) {
-                Stop-ScheduledTask -TaskName $taskName -TaskPath '\'
-                Unregister-ScheduledTask -TaskName $taskName -TaskPath '\' -Confirm:$false
-            }
-            Invoke-Locked { [IO.File]::Delete($readyPath) }
-        }
         'Prepare' {
             $owner = Get-CurrentOwner
             Invoke-Locked {
@@ -253,21 +233,6 @@ try {
                     proxy = $ProxyTarget; pac = $PacTarget; applied = $null
                 }
             }
-            if ($Monitor) {
-                Register-RecoveryTask
-                $startRequested = $false
-                $deadline = [DateTime]::UtcNow.AddSeconds(8)
-                do {
-                    $ready = Read-Json $readyPath
-                    if ($ready -and $ready.owner -eq $owner.started -and (Get-Owner $ready)) { return }
-                    if (-not $startRequested -and (Get-ScheduledTask -TaskName $taskName -TaskPath '\').State -ne 'Running') {
-                        Start-ScheduledTask -TaskName $taskName -TaskPath '\'
-                        $startRequested = $true
-                    }
-                    Start-Sleep -Milliseconds 150
-                } while ([DateTime]::UtcNow -lt $deadline)
-                throw 'The proxy recovery monitor did not start.'
-            }
         }
         'Complete' {
             Invoke-Locked {
@@ -279,65 +244,9 @@ try {
             }
         }
         'Restore' { Restore-OwnedProxy }
-        'Recover' { Restore-OwnedProxy -OnlyStale }
-        'Watch' {
-            $record = Read-Json $recordPath
-            $owner = Get-Owner $record
-            if ($owner) {
-                Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-public static class CvrProcessWait {
-    [DllImport("kernel32.dll", SetLastError=true)]
-    public static extern IntPtr OpenProcess(uint access, bool inherit, int processId);
-    [DllImport("kernel32.dll", SetLastError=true)]
-    public static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
-    [DllImport("kernel32.dll")]
-    public static extern bool CloseHandle(IntPtr handle);
-}
-"@
-                $handle = [CvrProcessWait]::OpenProcess(0x100000, $false, $owner.Id)
-                if ($handle -eq [IntPtr]::Zero) {
-                    if (Get-Owner $record) { throw 'Could not open the CVR process for monitoring.' }
-                } else {
-                    try {
-                        if (Get-Owner $record) {
-                            $ready = Invoke-Locked {
-                                if (-not (Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue)) {
-                                    return $false
-                                }
-                                $watcherProcess = Get-Process -Id $PID
-                                Write-Json $readyPath @{
-                                    owner = $record.started; pid = $PID; started = $watcherProcess.StartTime.ToUniversalTime().Ticks.ToString()
-                                }
-                                return $true
-                            }
-                            if (-not $ready) { return }
-                            do {
-                                $wait = [CvrProcessWait]::WaitForSingleObject($handle, 250)
-                                if ($wait -eq 258 -and -not [IO.File]::Exists($readyPath)) { return }
-                            } while ($wait -eq 258)
-                            if ($wait -ne 0) {
-                                throw 'Waiting on the CVR process failed.'
-                            }
-                        }
-                    } finally { $null = [CvrProcessWait]::CloseHandle($handle) }
-                }
-            }
-            try {
-                for ($attempt = 1; $attempt -le 3; $attempt++) {
-                    try { Restore-OwnedProxy -OnlyStale; break }
-                    catch {
-                        if ($attempt -eq 3) { throw }
-                        Start-Sleep -Milliseconds 250
-                    }
-                }
-            } finally {
-                Invoke-Locked {
-                    $ready = Read-Json $readyPath
-                    if ($ready.pid -eq $PID) { [IO.File]::Delete($readyPath) }
-                }
-            }
+        'Recover' {
+            try { Remove-LegacyRecoveryTask }
+            finally { Restore-OwnedProxy -OnlyStale }
         }
     }
 } finally { $mutex.Dispose() }

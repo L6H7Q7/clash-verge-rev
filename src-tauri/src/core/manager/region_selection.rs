@@ -11,7 +11,7 @@ use tauri_plugin_mihomo::{
 };
 
 // Keep the strict connection probe separate from subscription health checks.
-const YOUTUBE_CONNECTION_TEST: &str = "https://www.youtube.com/generate_204?cvr_connection_check=1";
+const CHATGPT_CONNECTION_TEST: &str = "https://api.openai.com/compliance/cookie_requirements";
 static CONNECTION_SELECTION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const REGIONS: [(&str, &str); 11] = [
@@ -44,19 +44,6 @@ static REGION_PATTERNS: LazyLock<regex::RegexSet> = LazyLock::new(|| {
             regex::RegexSet::empty()
         })
 });
-
-fn rank(name: &str, preferences: &[String]) -> usize {
-    let matches = REGION_PATTERNS.matches(name);
-    preferences
-        .iter()
-        .position(|code| {
-            REGIONS
-                .iter()
-                .enumerate()
-                .any(|(index, (region, _))| code == region && matches.matched(index))
-        })
-        .unwrap_or(preferences.len())
-}
 
 fn default_group<'a>(config: &'a serde_yaml_ng::Mapping, live_mode: Option<&str>) -> Option<&'a str> {
     match live_mode.or_else(|| config.get("mode").and_then(Value::as_str)) {
@@ -176,6 +163,10 @@ pub(crate) fn region_code(name: &str) -> Option<&'static str> {
         .map(|index| REGIONS[index].0)
 }
 
+fn matches_preference(name: &str, preferred: Option<&str>) -> bool {
+    preferred.is_none_or(|region| region_code(name) == Some(region))
+}
+
 pub(crate) async fn current_default_node() -> Option<String> {
     let runtime = Config::runtime().await.latest_arc();
     let config = runtime.config.as_ref()?;
@@ -183,6 +174,132 @@ pub(crate) async fn current_default_node() -> Option<String> {
     let (base, proxies) = tokio::try_join!(mihomo.get_base_config(), mihomo.get_proxies()).ok()?;
     let group = default_group(config, Some(&base.mode.to_string()))?;
     active_node_name(&proxies, group).map(str::to_owned)
+}
+
+const PREFERRED_ROUTE: &str = "🌏 Clash Verge preferred region";
+
+fn preferred_route(config: &serde_yaml_ng::Mapping) -> Option<&str> {
+    config
+        .get("proxy-groups")?
+        .as_sequence()?
+        .first()?
+        .get("name")?
+        .as_str()
+        .filter(|name| name.starts_with(PREFERRED_ROUTE))
+}
+
+pub(crate) fn restrict_preferred_route(config: &mut serde_yaml_ng::Mapping, region: &str) {
+    use serde_yaml_ng::{Mapping, Value};
+    let used = ["proxy-groups", "proxies"]
+        .into_iter()
+        .filter_map(|key| config.get(key).and_then(Value::as_sequence))
+        .flatten()
+        .filter_map(|entry| entry.get("name").and_then(Value::as_str))
+        .collect::<std::collections::HashSet<_>>();
+    let route = if used.contains(PREFERRED_ROUTE) {
+        (2..)
+            .map(|index| format!("{PREFERRED_ROUTE} ({index})"))
+            .find(|name| !used.contains(name.as_str()))
+            .unwrap_or_else(|| PREFERRED_ROUTE.to_owned())
+    } else {
+        PREFERRED_ROUTE.to_owned()
+    };
+    let mut group = Mapping::new();
+    group.insert("name".into(), route.clone().into());
+    group.insert("type".into(), "select".into());
+    group.insert("hidden".into(), true.into());
+    group.insert("include-all".into(), true.into());
+    group.insert("proxies".into(), Value::Sequence(vec!["REJECT".into()]));
+    let filter = REGIONS
+        .iter()
+        .find_map(|(code, filter)| (*code == region).then_some(*filter))
+        .unwrap_or("a^");
+    group.insert("filter".into(), format!("(?i){filter}").into());
+    let groups = config
+        .entry("proxy-groups".into())
+        .or_insert(Value::Sequence(Vec::new()));
+    if let Some(groups) = groups.as_sequence_mut() {
+        if let Some(global) = groups.iter_mut().find_map(|entry| {
+            let entry = entry.as_mapping_mut()?;
+            (entry.get("name").and_then(Value::as_str) == Some("GLOBAL")).then_some(entry)
+        }) {
+            global.insert("type".into(), "select".into());
+            let entries = global.entry("proxies".into()).or_insert(Value::Sequence(Vec::new()));
+            if let Some(entries) = entries.as_sequence_mut() {
+                entries.insert(0, route.clone().into());
+            }
+        }
+        groups.insert(0, Value::Mapping(group));
+    }
+    let rules = config.entry("rules".into()).or_insert(Value::Sequence(Vec::new()));
+    if let Some(rules) = rules.as_sequence_mut() {
+        let preferred_rule = Value::String(format!("MATCH,{route}"));
+        if let Some(tail) = rules.iter_mut().find(|entry| {
+            entry
+                .as_str()
+                .and_then(|rule| rule.split_once(','))
+                .is_some_and(|(kind, _)| kind.trim().eq_ignore_ascii_case("MATCH"))
+        }) {
+            *tail = preferred_rule;
+        } else {
+            rules.push(preferred_rule);
+        }
+    }
+}
+
+pub(crate) async fn recheck_active_route() -> Result<Option<String>> {
+    let _selection = CONNECTION_SELECTION.lock().await;
+    let manager = super::CoreManager::global();
+    let generation = manager
+        .current_core_readiness_generation()
+        .context("No ready core for ChatGPT validation")?;
+    let runtime = Config::runtime().await.latest_arc();
+    let config = runtime.config.as_ref().context("No runtime configuration")?;
+    let mihomo = Handle::mihomo();
+    let (base, proxies) = tokio::try_join!(mihomo.get_base_config(), mihomo.get_proxies())?;
+    let root = default_group(config, Some(&base.mode.to_string())).unwrap_or("DIRECT");
+    let before = active_node_name(&proxies, root);
+    let verge = Config::verge().await.latest_arc();
+    let preferred = verge.preferred_regions.as_deref().and_then(|regions| regions.first());
+    if let Some(node) = before {
+        ensure!(
+            matches_preference(node, preferred.map(String::as_str)),
+            "Active node is outside the preferred region"
+        );
+    }
+    chatgpt_delay(mihomo, root).await?;
+    let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{}", base.mixed_port))?;
+    let response = reqwest::Client::builder()
+        .proxy(proxy)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(3))
+        .build()?
+        .get(CHATGPT_CONNECTION_TEST)
+        .send()
+        .await?;
+    ensure!(
+        response.status() == reqwest::StatusCode::OK,
+        "ChatGPT did not return HTTP 200"
+    );
+    ensure!(
+        response.content_length().is_none_or(|length| length <= 8192),
+        "Unexpected ChatGPT response length"
+    );
+    let body = response.json::<serde_json::Value>().await?;
+    ensure!(
+        body.get("cookie_consent_required")
+            .and_then(serde_json::Value::as_bool)
+            .is_some(),
+        "ChatGPT did not return a valid response"
+    );
+    let live = mihomo.get_proxies().await?;
+    ensure!(
+        manager.current_core_readiness_generation() == Some(generation)
+            && std::sync::Arc::ptr_eq(&runtime, &Config::runtime().await.latest_arc())
+            && active_node_name(&live, root) == before,
+        "The active route changed during ChatGPT validation"
+    );
+    Ok(before.map(str::to_owned))
 }
 
 pub(crate) async fn select_before_connect(require_active_proxy: bool) -> Result<()> {
@@ -205,29 +322,29 @@ async fn validate_connection(manager: &super::CoreManager, require_active_proxy:
         select_for_connection(require_active_proxy, manager).await
     })
     .await
-    .context("YouTube connection validation timed out")?
+    .context("ChatGPT connection validation timed out")?
 }
 
-fn verified_youtube_delay(proxy: &Proxy, delay: u32) -> Option<u32> {
+fn verified_chatgpt_delay(proxy: &Proxy, delay: u32) -> Option<u32> {
     let latest = proxy
         .extra
-        .get(YOUTUBE_CONNECTION_TEST)
+        .get(CHATGPT_CONNECTION_TEST)
         .filter(|test| test.alive)?
         .history
         .last()?;
     (delay > 0 && u32::from(latest.delay) == delay).then_some(delay)
 }
 
-async fn youtube_delay(mihomo: &Mihomo, name: &str) -> Result<u32> {
+async fn chatgpt_delay(mihomo: &Mihomo, name: &str) -> Result<u32> {
     let name_encoded = utf8_percent_encode(name, NON_ALPHANUMERIC);
     let path = format!("/proxies/{name_encoded}/delay");
     let response = mihomo
         .load_ctx()
         .build_request(reqwest::Method::GET, &path)?
         .query(&[
-            ("url", YOUTUBE_CONNECTION_TEST),
+            ("url", CHATGPT_CONNECTION_TEST),
             ("timeout", "3000"),
-            ("expected", "204"),
+            ("expected", "200"),
         ])
         .timeout(Duration::from_secs(4))
         .send()
@@ -237,7 +354,7 @@ async fn youtube_delay(mihomo: &Mihomo, name: &str) -> Result<u32> {
         .await?;
     // Mihomo can return a positive delay even if the HTTP status did not match.
     let proxy = mihomo.get_proxy_by_name(name).await?;
-    verified_youtube_delay(&proxy, response.delay).context("The route did not return HTTP 204 from YouTube")
+    verified_chatgpt_delay(&proxy, response.delay).context("The route did not return HTTP 200 from ChatGPT")
 }
 
 async fn wait_for_selection_api<T: Send, Fut>(mut probe: impl FnMut() -> Fut + Send) -> Result<T>
@@ -294,18 +411,31 @@ async fn select_for_connection(require_active_proxy: bool, manager: &super::Core
     .await?;
     let root = default_group(config, Some(&base.mode.to_string())).unwrap_or("DIRECT");
     ensure!(proxies.proxies.contains_key(root), "Default proxy route is unavailable");
-    let group_name = automatic_group(&proxies, root);
+    let preferred = preferences.first().map(String::as_str);
+    let group_name = if preferred.is_some() && root == "GLOBAL" {
+        preferred_route(config).context("The preferred-region selector is missing")?
+    } else if preferred.is_some() {
+        root
+    } else {
+        automatic_group(&proxies, root)
+    };
     if !proxies.proxies.get(group_name).is_some_and(|group| {
         matches!(
             group.proxy_type,
             ProxyType::Selector | ProxyType::URLTest | ProxyType::Fallback
         )
     }) {
-        youtube_delay(mihomo, root).await?;
+        if let Some(region) = preferred {
+            ensure!(
+                active_node_name(&proxies, root).is_none_or(|node| region_code(node) == Some(region)),
+                "No node matches the preferred region"
+            );
+        }
+        chatgpt_delay(mihomo, root).await?;
         ensure!(
             manager.current_core_readiness_generation() == Some(generation)
                 && std::sync::Arc::ptr_eq(&runtime, &Config::runtime().await.latest_arc()),
-            "The core or its configuration changed during YouTube validation"
+            "The core or its configuration changed during ChatGPT validation"
         );
         return Ok(());
     }
@@ -319,14 +449,16 @@ async fn select_for_connection(require_active_proxy: bool, manager: &super::Core
         .unwrap_or_default();
     let manual = if preferences.is_empty() { selected } else { &[] };
     let candidates = collect_candidates(&proxies, group_name, manual);
-    let scores: Vec<_> = candidates
+    let preferred_path = preferred.is_some() && root == "GLOBAL";
+    let eligible: Vec<String> = candidates
         .keys()
-        .map(|name| ((*name).to_owned(), rank(name, preferences)))
+        .filter(|name| matches_preference(name, preferred))
+        .map(|name| (*name).to_owned())
         .collect();
-    let best = stream::iter(scores)
-        .map(|(member, region)| async move {
-            let delay = youtube_delay(mihomo, &member).await.ok()?;
-            Some((region, delay, member))
+    let best = stream::iter(eligible)
+        .map(|member| async move {
+            let delay = chatgpt_delay(mihomo, &member).await.ok()?;
+            Some((delay, member))
         })
         .buffer_unordered(32)
         .filter_map(std::future::ready)
@@ -337,8 +469,12 @@ async fn select_for_connection(require_active_proxy: bool, manager: &super::Core
             })
         })
         .await
-        .context("No candidate returned HTTP 204 from YouTube")?;
-    let (_, _, member) = best;
+        .context(if preferred.is_some() {
+            "No node in the preferred region passed the ChatGPT check"
+        } else {
+            "No candidate passed the ChatGPT check"
+        })?;
+    let (_, member) = best;
     {
         let verge = Config::verge().await.data_arc();
         let latest = Config::profiles().await.data_arc();
@@ -368,46 +504,49 @@ async fn select_for_connection(require_active_proxy: bool, manager: &super::Core
     for (group, node) in path.iter().rev() {
         mihomo.select_node_for_group(group, node).await?;
     }
+    if preferred_path {
+        mihomo.select_node_for_group(root, group_name).await?;
+    }
     let live =
         wait_for_selection_api(|| async { mihomo.get_proxies().await.context("Could not read Mihomo /proxies") })
             .await
-            .context("Could not verify the selected YouTube route")?;
+            .context("Could not verify the selected ChatGPT route")?;
     ensure!(
         manager.current_core_readiness_generation() == Some(generation)
             && std::sync::Arc::ptr_eq(&runtime, &Config::runtime().await.latest_arc())
             && active_node_name(&live, root) == Some(member.as_str()),
-        "The proxy route that passed the YouTube test was not applied"
+        "The proxy route that passed the ChatGPT test was not applied"
     );
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{default_group, rank};
+    use super::{default_group, matches_preference};
 
     #[test]
     fn positive_delay_alone_does_not_confirm_youtube_reachability() -> anyhow::Result<()> {
         let proxy = serde_json::from_value(serde_json::json!({
             "type": "Http",
             "extra": {
-                (super::YOUTUBE_CONNECTION_TEST): {
+                (super::CHATGPT_CONNECTION_TEST): {
                     "alive": false,
                     "history": [{"delay": 45}, {"delay": 0}]
                 }
             }
         }))?;
-        assert_eq!(super::verified_youtube_delay(&proxy, 45), None);
+        assert_eq!(super::verified_chatgpt_delay(&proxy, 45), None);
         let proxy = serde_json::from_value(serde_json::json!({
             "type": "Http",
             "extra": {
-                (super::YOUTUBE_CONNECTION_TEST): {
+                (super::CHATGPT_CONNECTION_TEST): {
                     "alive": true,
                     "history": [{"delay": 0}, {"delay": 45}]
                 }
             }
         }))?;
-        assert_eq!(super::verified_youtube_delay(&proxy, 45), Some(45));
-        assert_eq!(super::verified_youtube_delay(&proxy, 12), None);
+        assert_eq!(super::verified_chatgpt_delay(&proxy, 45), Some(45));
+        assert_eq!(super::verified_chatgpt_delay(&proxy, 12), None);
         Ok(())
     }
 
@@ -437,14 +576,11 @@ mod tests {
     }
 
     #[test]
-    fn preference_rank_uses_selection_order_and_leaves_other_regions_last() {
-        let order = ["JP".into(), "US".into()];
-        assert_eq!(rank("🇯🇵 Osaka 02", &order), 0);
-        assert_eq!(rank("🇺🇸 美国 03", &order), 1);
-        assert_eq!(rank("Singapore 01", &order), 2);
-        assert_eq!(rank("Bonus 01", &order), 2);
-        assert_eq!(rank("🇯🇵 Osaka 02", &[]), 0);
-        assert_eq!(rank("🇭🇰 Hong Kong 01", &[]), 0);
+    fn preferred_region_excludes_every_other_node() {
+        assert!(matches_preference("🇯🇵 Osaka 02", Some("JP")));
+        assert!(!matches_preference("🇺🇸 美国 03", Some("JP")));
+        assert!(!matches_preference("Bonus 01", Some("JP")));
+        assert!(matches_preference("Singapore 01", None));
     }
 
     #[test]

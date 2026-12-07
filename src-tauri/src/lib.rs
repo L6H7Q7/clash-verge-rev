@@ -390,6 +390,8 @@ pub fn run() -> std::process::ExitCode {
         tauri::RunEvent::Exit => {
             // Windows session ending currently reaches Tao as WM_ENDSESSION and
             // destroys the loop without a preventable ExitRequested event.
+            #[cfg(windows)]
+            core::proxy_recovery::begin_session_end();
             if !handle::Handle::global().is_exiting() {
                 handle::Handle::global().set_is_exiting();
                 if let Some(cleanup_result) = feat::clean_session_ending_with_hard_deadline() {

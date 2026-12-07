@@ -462,16 +462,15 @@ function NormalProxyGroups(props: { mode: string }) {
     }
   }, [handleScroll])
 
-  const { handleProxyGroupChange, manualProxySelectionDisabled } =
-    useProxySelection({
-      onSuccess: () => {
-        onProxies()
-      },
-      onError: (error) => {
-        console.error('代理切换失败', error)
-        onProxies()
-      },
-    })
+  const { handleProxyGroupChange } = useProxySelection({
+    onSuccess: () => {
+      onProxies()
+    },
+    onError: (error) => {
+      console.error('代理切换失败', error)
+      onProxies()
+    },
+  })
 
   const handleChangeProxy = useCallback(
     (group: ProxyGroupView, member: ResolvedProxyMember) => {
@@ -561,9 +560,7 @@ function NormalProxyGroups(props: { mode: string }) {
           }
           onHeadState(groupName, patch)
         }}
-        onChangeProxy={
-          manualProxySelectionDisabled ? undefined : handleChangeProxy
-        }
+        onChangeProxy={handleChangeProxy}
         onGroupToggle={handleGroupToggle}
       />
     ),
@@ -574,7 +571,6 @@ function NormalProxyGroups(props: { mode: string }) {
       handleLocation,
       handleGroupToggle,
       handleGroupLocationByName,
-      manualProxySelectionDisabled,
     ],
   )
 
@@ -586,18 +582,10 @@ function NormalProxyGroups(props: { mode: string }) {
         onLocation={handleLocation}
         onCheckAll={handleCheckAll}
         onHeadState={onHeadState}
-        onChangeProxy={
-          manualProxySelectionDisabled ? undefined : handleChangeProxy
-        }
+        onChangeProxy={handleChangeProxy}
       />
     ),
-    [
-      handleChangeProxy,
-      handleCheckAll,
-      onHeadState,
-      handleLocation,
-      manualProxySelectionDisabled,
-    ],
+    [handleChangeProxy, handleCheckAll, onHeadState, handleLocation],
   )
 
   if (!hasRenderableItems(renderList)) return emptyList

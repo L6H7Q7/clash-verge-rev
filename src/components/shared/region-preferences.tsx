@@ -1,5 +1,5 @@
 import { LocationOnOutlined } from '@mui/icons-material'
-import { Checkbox, ListItemText, MenuItem, Select } from '@mui/material'
+import { MenuItem, Select } from '@mui/material'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -28,11 +28,9 @@ const useRegionLabels = () => {
   })
   return {
     name: (region: string) => regionNames.of(region),
-    summary: (regions: string[]) =>
-      regions.length
-        ? regions
-            .map((region, index) => `${index + 1} ${regionNames.of(region)}`)
-            .join(i18n.resolvedLanguage?.startsWith('zh') ? '、' : ', ')
+    summary: (region: string) =>
+      region
+        ? regionNames.of(region)
         : t('settings.sections.system.fields.noPreferredRegions'),
   }
 }
@@ -45,15 +43,14 @@ export const RegionPreferencesEditor = ({
   const { t } = useTranslation()
   const labels = useRegionLabels()
   const { verge, patchVerge } = useVerge()
-  const [savingRegions, setSavingRegions] = useState<string[] | null>(null)
-  const visibleRegions = savingRegions ?? verge?.preferred_regions ?? []
+  const [savingRegion, setSavingRegion] = useState<string | null>(null)
+  const region = savingRegion ?? verge?.preferred_regions?.[0] ?? ''
   return (
-    <Select<string[]>
-      multiple
+    <Select<string>
       size="small"
       fullWidth={fullWidth}
-      value={visibleRegions}
-      disabled={savingRegions !== null}
+      value={region}
+      disabled={savingRegion !== null}
       displayEmpty
       inputProps={{
         'aria-label': t('settings.sections.system.fields.preferredRegions'),
@@ -61,18 +58,17 @@ export const RegionPreferencesEditor = ({
       sx={fullWidth ? { minWidth: 0 } : { minWidth: 135, maxWidth: '50%' }}
       renderValue={labels.summary}
       onChange={(event) => {
-        const regions = event.target.value
-        if (typeof regions === 'string') return
-        setSavingRegions(regions)
-        void patchVerge({ preferred_regions: regions })
+        const next = event.target.value
+        setSavingRegion(next)
+        void patchVerge({ preferred_regions: next ? [next] : [] })
           .catch((error) => showNotice.error(error))
-          .finally(() => setSavingRegions(null))
+          .finally(() => setSavingRegion(null))
       }}
     >
+      <MenuItem value="">{labels.summary('')}</MenuItem>
       {REGIONS.map((region) => (
         <MenuItem key={region} value={region}>
-          <Checkbox checked={visibleRegions.includes(region)} />
-          <ListItemText primary={labels.name(region)} />
+          {labels.name(region)}
         </MenuItem>
       ))}
     </Select>

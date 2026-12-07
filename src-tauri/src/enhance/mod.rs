@@ -966,6 +966,15 @@ pub async fn enhance(
     let config = ensure_lan_bind_address(config);
 
     let config = cleanup_proxy_groups(config);
+    #[cfg(windows)]
+    let config = {
+        let mut config = config;
+        let verge = Config::verge().await.latest_arc();
+        if let Some(region) = verge.preferred_regions.as_deref().and_then(|regions| regions.first()) {
+            crate::core::manager::region_selection::restrict_preferred_route(&mut config, region);
+        }
+        config
+    };
     let config = use_sort(config);
 
     let mut exists_keys_set = HashSet::new();

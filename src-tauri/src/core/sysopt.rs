@@ -502,13 +502,7 @@ impl Sysopt {
                 std::string::String::new()
             };
             let pac_target = if auto.enable { auto.url.as_str() } else { "" };
-            if let Err(error) = super::proxy_recovery::prepare(
-                &proxy_target,
-                pac_target,
-                verge.restore_proxy_on_crash.unwrap_or_default(),
-            )
-            .await
-            {
+            if let Err(error) = super::proxy_recovery::prepare(&proxy_target, pac_target).await {
                 self.recover_guard_after_failure(AuthoritativeState::Unchanged, guard_was_running);
                 return Err(error);
             }

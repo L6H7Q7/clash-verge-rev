@@ -49,8 +49,58 @@ async fn record_switched_node(group_name: &str, proxy_name: &str) {
 
 pub async fn switch_proxy_node(group_name: &str, proxy_name: &str) {
     #[cfg(windows)]
-    if crate::core::manager::region_selection::preferences_enabled(&Config::verge().await.data_arc()) {
-        return;
+    let previous_region = Config::verge()
+        .await
+        .data_arc()
+        .preferred_regions
+        .clone()
+        .filter(|regions| !regions.is_empty());
+    #[cfg(windows)]
+    if previous_region.is_some() {
+        use tauri_plugin_dialog::{DialogExt as _, MessageDialogButtons};
+        let verge = Config::verge().await.data_arc();
+        let chinese = verge.language.as_deref().is_some_and(|locale| locale.starts_with("zh"));
+        let title = if chinese {
+            "关闭偏好地区？"
+        } else {
+            "Turn off region preference?"
+        };
+        let message = if chinese {
+            format!("要关闭偏好地区并切换到「{proxy_name}」吗？")
+        } else {
+            format!("Turn off the preferred region and switch to “{proxy_name}”?")
+        };
+        let (accept, cancel) = if chinese {
+            ("关闭并切换", "取消")
+        } else {
+            ("Turn off and switch", "Cancel")
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        handle::Handle::app_handle()
+            .dialog()
+            .message(message)
+            .title(title)
+            .buttons(MessageDialogButtons::OkCancelCustom(accept.into(), cancel.into()))
+            .show(move |confirmed| {
+                let _ = tx.send(confirmed);
+            });
+        if !rx.await.unwrap_or(false) {
+            let _ = tray::Tray::global().update_menu().await;
+            return;
+        }
+        if let Err(error) = super::patch_verge(
+            &crate::config::IVerge {
+                preferred_regions: Some(Vec::new()),
+                ..Default::default()
+            },
+            false,
+        )
+        .await
+        {
+            logging!(error, Type::Tray, "Could not turn off region preference: {error:#}");
+            crate::core::notify::desktop::notify_connection_failed();
+            return;
+        }
     }
     match handle::Handle::mihomo()
         .select_node_for_group(group_name, proxy_name)
@@ -78,6 +128,21 @@ pub async fn switch_proxy_node(group_name: &str, proxy_name: &str) {
         }
         Err(err) => {
             logging!(error, Type::Tray, "代理切换最终失败: {err:?}");
+            #[cfg(windows)]
+            if let Some(regions) = previous_region {
+                if let Err(error) = super::patch_verge(
+                    &crate::config::IVerge {
+                        preferred_regions: Some(regions),
+                        ..Default::default()
+                    },
+                    false,
+                )
+                .await
+                {
+                    logging!(error, Type::Tray, "Could not restore region preference: {error:#}");
+                }
+                crate::core::notify::desktop::notify_connection_failed();
+            }
         }
     }
 }

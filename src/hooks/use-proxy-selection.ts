@@ -1,3 +1,5 @@
+import { ask } from '@tauri-apps/plugin-dialog'
+import i18n from 'i18next'
 import { useCallback, useRef } from 'react'
 import {
   closeConnection,
@@ -13,6 +15,7 @@ import {
 import { useVerge } from '@/hooks/use-verge'
 import { syncTrayProxySelection } from '@/services/cmds'
 import { mutate } from '@/services/mutate'
+import { showNotice } from '@/services/notice-service'
 import { debugLog } from '@/utils/debug'
 
 // 缓存连接清理
@@ -49,7 +52,7 @@ interface ProxyChangeRequest {
 export const useProxySelection = (options: ProxySelectionOptions = {}) => {
   const recordSelection = useRecordSelection()
   const forgetSelection = useForgetSelection()
-  const { verge, manualProxySelectionDisabled } = useVerge()
+  const { verge, patchVerge, manualProxySelectionDisabled } = useVerge()
   const manualSelectionDisabledRef = useRef(manualProxySelectionDisabled)
   manualSelectionDisabledRef.current = manualProxySelectionDisabled
   const pendingRequestRef = useRef<ProxyChangeRequest | null>(null)
@@ -71,9 +74,10 @@ export const useProxySelection = (options: ProxySelectionOptions = {}) => {
 
   const executeChange = useCallback(
     async (request: ProxyChangeRequest) => {
-      if (manualSelectionDisabledRef.current) return
       const { groupName, proxyName, previousProxy, fixed } = request
-      const isFixedProxy = fixed === proxyName
+      const disablePreference = manualSelectionDisabledRef.current
+      if (disablePreference && previousProxy === proxyName) return
+      const isFixedProxy = !disablePreference && fixed === proxyName
       if (isFixedProxy) {
         debugLog(`[ProxySelection] 代理取消固定: ${groupName} -> ${proxyName}`)
       } else {
@@ -81,11 +85,38 @@ export const useProxySelection = (options: ProxySelectionOptions = {}) => {
       }
 
       try {
+        if (disablePreference) {
+          const chinese = i18n.resolvedLanguage?.startsWith('zh')
+          const accepted = await ask(
+            chinese
+              ? `要关闭偏好地区并切换到「${proxyName}」吗？`
+              : `Turn off the preferred region and switch to “${proxyName}”?`,
+            {
+              title: chinese ? '关闭偏好地区？' : 'Turn off region preference?',
+              okLabel: chinese ? '关闭并切换' : 'Turn off and switch',
+              cancelLabel: chinese ? '取消' : 'Cancel',
+            },
+          )
+          if (!accepted) return
+        }
+        const select = () =>
+          isFixedProxy
+            ? unfixedProxy(groupName)
+            : selectNodeForGroup(groupName, proxyName)
         const result = await mutate(
-          () =>
-            isFixedProxy
-              ? unfixedProxy(groupName)
-              : selectNodeForGroup(groupName, proxyName),
+          async () => {
+            if (!disablePreference) return select()
+            const previous = verge?.preferred_regions ?? []
+            await patchVerge({ preferred_regions: [] })
+            try {
+              const switched = await select()
+              manualSelectionDisabledRef.current = false
+              return switched
+            } catch (error) {
+              await patchVerge({ preferred_regions: previous })
+              throw error
+            }
+          },
           { id: `select-proxy-node:${groupName}`, errorNotice: false },
         )
         if (!result.ok) return
@@ -109,6 +140,7 @@ export const useProxySelection = (options: ProxySelectionOptions = {}) => {
           `[ProxySelection] 代理切换失败: ${groupName} -> ${proxyName}`,
           error,
         )
+        if (disablePreference) showNotice.error(error)
         onError?.(error)
       }
     },
@@ -118,8 +150,10 @@ export const useProxySelection = (options: ProxySelectionOptions = {}) => {
       enableConnectionCleanup,
       onError,
       onSuccess,
+      patchVerge,
       recordSelection,
       syncTraySelection,
+      verge?.preferred_regions,
     ],
   )
 
