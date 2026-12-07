@@ -264,7 +264,7 @@ impl Default for Sysopt {
 }
 
 #[cfg(target_os = "windows")]
-static DEFAULT_BYPASS: &str = "localhost;127.*;192.168.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;*.local;<local>";
+static DEFAULT_BYPASS: &str = "localhost;127.*;192.168.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;*.local;<local>;bing.com;*.bing.com;*.bing.net;*.bingapis.com;msn.com;*.msn.com;microsoft.com;*.microsoft.com;*.microsoftonline.com;*.microsoftstore.com;*.microsoftedge.com;*.windows.com;*.windowsupdate.com;*.windows.net;*.msftconnecttest.com;*.msftncsi.com;*.msftstatic.com;*.msftauth.net;*.msauth.net;*.live.com;*.live.net;*.outlook.com;*.office.com;*.office365.com;*.sharepoint.com;*.onedrive.com;*.skype.com;*.visualstudio.com;*.xbox.com;*.xboxlive.com;aka.ms;*.aka.ms;*.sfx.ms;*.s-microsoft.com;*.azureedge.net";
 #[cfg(target_os = "windows")]
 static BYPASS_SEPARATOR: &str = ";";
 #[cfg(target_os = "linux")]
