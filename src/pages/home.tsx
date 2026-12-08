@@ -155,17 +155,15 @@ const HomeSettingsDialog = ({
               label={t('home.page.settings.cards.profile')}
             />
           )}
-          {!IS_WINDOWS && (
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={cards.proxy || false}
-                  onChange={() => handleToggle('proxy')}
-                />
-              }
-              label={t('home.page.settings.cards.currentProxy')}
-            />
-          )}
+          <FormControlLabel
+            control={
+              <Checkbox
+                checked={cards.proxy || false}
+                onChange={() => handleToggle('proxy')}
+              />
+            }
+            label={t('home.page.settings.cards.currentProxy')}
+          />
           <FormControlLabel
             control={
               <Checkbox
@@ -252,8 +250,14 @@ const HomePage = () => {
   const [settingsOpen, setSettingsOpen] = useState(false)
 
   // 卡片显示状态
-  const homeCards =
-    (verge?.home_cards as HomeCardsSettings | undefined) ?? DEFAULT_HOME_CARDS
+  const homeCards = useMemo(() => {
+    const saved = verge?.home_cards as HomeCardsSettings | undefined
+    if (!saved) return DEFAULT_HOME_CARDS
+    if (IS_WINDOWS && saved.proxy == null) {
+      return { ...saved, proxy: DEFAULT_HOME_CARDS.proxy }
+    }
+    return saved
+  }, [verge?.home_cards])
 
   // 文档链接函数
   const toGithubDoc = useLockFn(() =>
@@ -283,7 +287,10 @@ const HomePage = () => {
   const criticalCards = useMemo(
     () =>
       IS_WINDOWS
-        ? [renderCard('network', <NetworkSettingsCard />, 12)]
+        ? [
+            renderCard('proxy', <CurrentProxyCard />, 12),
+            renderCard('network', <NetworkSettingsCard />, 12),
+          ]
         : [
             renderCard(
               'profile',

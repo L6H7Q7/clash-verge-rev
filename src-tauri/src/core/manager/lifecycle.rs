@@ -498,6 +498,10 @@ impl CoreManager {
                 }
                 return Err(error);
             }
+            #[cfg(windows)]
+            if matches!(*mode, RunningMode::NotRunning) {
+                crate::core::notify::desktop::notify_connected().await;
+            }
             Ok(())
         }
         .await;
@@ -556,6 +560,8 @@ impl CoreManager {
             }
             return Err(error);
         }
+        #[cfg(windows)]
+        crate::core::notify::desktop::notify_connected().await;
         Ok(())
     }
 
@@ -835,7 +841,10 @@ impl CoreManager {
         defer! {
             self.finish_config_update();
         }
-        self.restart_core_during_config_update().await
+        self.restart_core_during_config_update().await?;
+        #[cfg(windows)]
+        crate::core::notify::desktop::notify_connected().await;
+        Ok(())
     }
 
     pub(crate) async fn restart_core_during_config_update(&self) -> Result<()> {
@@ -1042,6 +1051,8 @@ impl CoreManager {
         .await;
         let Err(service_error) = service_result else {
             logging!(info, Type::Core, "handoff to service mode succeeded");
+            #[cfg(windows)]
+            crate::core::notify::desktop::notify_connected().await;
             return HandoffOutcome::Done;
         };
 
@@ -1079,6 +1090,8 @@ impl CoreManager {
                 Type::Core,
                 "sidecar fallback became ready and restored proxy state"
             );
+            #[cfg(windows)]
+            crate::core::notify::desktop::notify_connected().await;
         }
         HandoffOutcome::Failed
     }

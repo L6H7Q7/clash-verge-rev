@@ -782,13 +782,29 @@ export const CurrentProxyCard = () => {
     navigate('/proxies')
   }, [navigate])
 
-  const currentMember = currentOption?.member
+  // The controls can browse other groups while the status shows the active preferred route.
+  const preferredGroup =
+    manualProxySelectionDisabled && !isDirectMode
+      ? proxyView?.groups.find(
+          (group) =>
+            group.hidden &&
+            group.name.startsWith('🌏 Clash Verge preferred region') &&
+            (!isGlobalMode || proxyView.global?.now === group.name),
+        )
+      : undefined
+  const currentMember =
+    preferredGroup && proxyView
+      ? findCurrentGroupMember(proxyView, preferredGroup)?.member
+      : currentOption?.member
   const currentProxy = currentMember ? memberDetails(currentMember) : undefined
-  const selectedProxyName = currentMember?.ref.name ?? ''
+  const selectedProxyName = currentOption?.member.ref.name ?? ''
 
   const currentDelay =
     currentMember && selectedGroupName
-      ? delayManager.getDelayFix(currentMember, selectedGroupName)
+      ? delayManager.getDelayFix(
+          currentMember,
+          preferredGroup?.name ?? selectedGroupName,
+        )
       : -1
 
   const signalInfo =
@@ -1124,7 +1140,14 @@ export const CurrentProxyCard = () => {
                 : ''
             }
             selectedName={selectedProxyName}
-            selectedDelay={currentDelay}
+            selectedDelay={
+              currentOption
+                ? delayManager.getDelayFix(
+                    currentOption.member,
+                    selectedGroupName,
+                  )
+                : -1
+            }
             options={proxyOptions}
             open={openSelect === 'proxy'}
             disabled={isDirectMode}

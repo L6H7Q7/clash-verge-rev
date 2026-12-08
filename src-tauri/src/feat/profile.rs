@@ -488,14 +488,8 @@ pub(crate) async fn update_scheduled_profile(uid: &String) -> Result<()> {
                 notify_scheduled_update(name, status);
             }
             Ok(ProfileUpdate::Applied) => match reconnect_after_update(uid).await {
-                Ok(reconnected) => notify_scheduled_update(
-                    name,
-                    if reconnected {
-                        ScheduledUpdateStatus::Reconnected
-                    } else {
-                        ScheduledUpdateStatus::Updated
-                    },
-                ),
+                Ok(true) => {}
+                Ok(false) => notify_scheduled_update(name, ScheduledUpdateStatus::Updated),
                 Err(error) => {
                     notify_scheduled_update(name, ScheduledUpdateStatus::ReconnectFailed);
                     return Err(error);
@@ -527,6 +521,7 @@ async fn reconnect_after_update(uid: &str) -> Result<bool> {
     selection?;
     handle::Handle::mihomo().close_all_connections().await?;
     announce(Refresh::Proxies);
+    crate::core::notify::desktop::notify_connected_if_verified().await?;
     Ok(true)
 }
 

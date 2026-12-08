@@ -37,7 +37,6 @@ fn notify(title: Cow<'_, str>, body: Cow<'_, str>) {
 pub(crate) enum ScheduledUpdateStatus {
     Updated,
     SavedPending,
-    Reconnected,
     ReconnectFailed,
     UpdateFailed,
 }
@@ -47,7 +46,6 @@ pub(crate) fn notify_scheduled_update(name: &str, status: ScheduledUpdateStatus)
     let key = match status {
         ScheduledUpdateStatus::Updated => "notifications.scheduledUpdate.updated",
         ScheduledUpdateStatus::SavedPending => "notifications.scheduledUpdate.savedPending",
-        ScheduledUpdateStatus::Reconnected => "notifications.scheduledUpdate.reconnected",
         ScheduledUpdateStatus::ReconnectFailed => "notifications.scheduledUpdate.reconnectFailed",
         ScheduledUpdateStatus::UpdateFailed => "notifications.scheduledUpdate.updateFailed",
     };
@@ -63,6 +61,24 @@ pub(crate) fn proxy_enabled(config: &crate::config::IVerge) -> bool {
 
 #[cfg(windows)]
 pub(crate) async fn notify_connected() {
+    if let Err(error) = notify_connected_if_verified().await {
+        clash_verge_logging::logging!(
+            warn,
+            clash_verge_logging::Type::Core,
+            "Connection recheck failed: {error:#}"
+        );
+        notify_connection_failed();
+    }
+}
+
+#[cfg(windows)]
+pub(crate) async fn notify_connected_if_verified() -> anyhow::Result<()> {
+    let verge = crate::config::Config::verge().await.data_arc();
+    if !proxy_enabled(&verge) {
+        return Ok(());
+    }
+    let manager = crate::core::CoreManager::global();
+    let generation = manager.current_core_readiness_generation();
     let profiles = crate::config::Config::profiles().await.data_arc();
     let profile = profiles
         .current
@@ -73,23 +89,17 @@ pub(crate) async fn notify_connected() {
             || clash_verge_i18n::t!("notifications.connection.unknownProfile"),
             Cow::Borrowed,
         );
-    let node = match tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        crate::core::manager::region_selection::recheck_active_route(),
-    )
-    .await
-    {
-        Ok(Ok(node)) => node,
-        _ => {
-            notify_connection_failed();
-            return;
-        }
-    };
-    if !proxy_enabled(&crate::config::Config::verge().await.data_arc())
+    let result = crate::core::manager::region_selection::recheck_active_route().await;
+    let current = crate::config::Config::verge().await.data_arc();
+    if current.preferred_regions != verge.preferred_regions
+        || current.enable_system_proxy != verge.enable_system_proxy
+        || current.enable_tun_mode != verge.enable_tun_mode
+        || manager.current_core_readiness_generation() != generation
         || crate::config::Config::profiles().await.data_arc().current != profiles.current
     {
-        return;
+        return Ok(());
     }
+    let node = result?;
     let node = node.as_deref().map_or_else(
         || clash_verge_i18n::t!("notifications.connection.noDefaultNode"),
         Cow::Borrowed,
@@ -98,6 +108,7 @@ pub(crate) async fn notify_connected() {
         clash_verge_i18n::t!("notifications.connection.connected"),
         format!("{profile} · {node}").into(),
     );
+    Ok(())
 }
 
 #[cfg(windows)]

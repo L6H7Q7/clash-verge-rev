@@ -874,6 +874,35 @@ async fn apply_dns_settings(config: Mapping, enable_dns_settings: bool) -> (Mapp
     (config, Mapping::new())
 }
 
+#[cfg(windows)]
+fn prepend_default_direct_rules(config: &mut Mapping) {
+    const DOMAINS: [&str; 2] = ["bing.com", "nvidia.cn"];
+
+    let rules = config.entry("rules".into()).or_insert(Value::Sequence(Vec::new()));
+    if rules.is_null() {
+        *rules = Value::Sequence(Vec::new());
+    }
+    let Some(rules) = rules.as_sequence_mut() else {
+        return;
+    };
+    rules.retain(|rule| {
+        let Some(rule) = rule.as_str() else {
+            return true;
+        };
+        let mut fields = rule.split(',').map(str::trim);
+        match (fields.next(), fields.next(), fields.next(), fields.next()) {
+            (Some("DOMAIN-SUFFIX"), Some(domain), Some("DIRECT"), None) => {
+                !DOMAINS.iter().any(|candidate| domain.eq_ignore_ascii_case(candidate))
+            }
+            _ => true,
+        }
+    });
+    rules.splice(
+        ..0,
+        DOMAINS.map(|domain| Value::from(format!("DOMAIN-SUFFIX,{domain},DIRECT"))),
+    );
+}
+
 /// Returns the enhanced profile, its original keys, script logs, and DNS override decision.
 pub async fn enhance(
     profiles: &IProfiles,
@@ -973,6 +1002,7 @@ pub async fn enhance(
         if let Some(region) = verge.preferred_regions.as_deref().and_then(|regions| regions.first()) {
             crate::core::manager::region_selection::restrict_preferred_route(&mut config, region);
         }
+        prepend_default_direct_rules(&mut config);
         config
     };
     let config = use_sort(config);

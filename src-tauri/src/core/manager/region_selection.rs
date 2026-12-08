@@ -1,3 +1,6 @@
+mod ranked_attempts;
+use ranked_attempts::{AttemptResult, RankedAttempts};
+
 use crate::{config::Config, core::handle::Handle};
 use anyhow::{Context as _, Result, ensure};
 use futures::{StreamExt as _, stream};
@@ -7,12 +10,24 @@ use std::sync::LazyLock;
 use std::time::Duration;
 use tauri_plugin_mihomo::{
     Mihomo,
-    models::{Proxies, Proxy, ProxyDelay, ProxyType},
+    models::{BaseConfig, Proxies, Proxy, ProxyDelay, ProxyType},
 };
+use tokio::time::{Instant, timeout_at};
 
 // Keep the strict connection probe separate from subscription health checks.
 const CHATGPT_CONNECTION_TEST: &str = "https://api.openai.com/compliance/cookie_requirements";
-static CONNECTION_SELECTION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+const SELECTION_DELAY_TIMEOUT: Duration = Duration::from_secs(3);
+const DIAGNOSTIC_DELAY_TIMEOUT: Duration = Duration::from_secs(8);
+const RECHECK_TIMEOUT: Duration = Duration::from_secs(30);
+struct RankedSelection {
+    generation: u64,
+    profile: Option<String>,
+    region: String,
+    group: String,
+    nodes: Vec<String>,
+}
+
+static CONNECTION_SELECTION: tokio::sync::Mutex<Option<RankedSelection>> = tokio::sync::Mutex::const_new(None);
 
 const REGIONS: [(&str, &str); 11] = [
     ("HK", r"香港|🇭🇰|\b(?:HK|HKG|Hong[ -]?Kong)\b"),
@@ -247,8 +262,24 @@ pub(crate) fn restrict_preferred_route(config: &mut serde_yaml_ng::Mapping, regi
     }
 }
 
+async fn read_ready_route(mihomo: &Mihomo) -> Result<(BaseConfig, Proxies)> {
+    wait_for_selection_api(|| async {
+        let base = mihomo
+            .get_base_config()
+            .await
+            .context("Could not read Mihomo /configs")?;
+        let proxies = mihomo.get_proxies().await.context("Could not read Mihomo /proxies")?;
+        Ok((base, proxies))
+    })
+    .await
+}
+
 pub(crate) async fn recheck_active_route() -> Result<Option<String>> {
-    let _selection = CONNECTION_SELECTION.lock().await;
+    let deadline = Instant::now() + RECHECK_TIMEOUT;
+    let mut selection = timeout_at(deadline, CONNECTION_SELECTION.lock())
+        .await
+        .context("Timed out waiting for the active route to recheck")?;
+    let ranking = selection.take();
     let manager = super::CoreManager::global();
     let generation = manager
         .current_core_readiness_generation()
@@ -256,43 +287,139 @@ pub(crate) async fn recheck_active_route() -> Result<Option<String>> {
     let runtime = Config::runtime().await.latest_arc();
     let config = runtime.config.as_ref().context("No runtime configuration")?;
     let mihomo = Handle::mihomo();
-    let (base, proxies) = tokio::try_join!(mihomo.get_base_config(), mihomo.get_proxies())?;
+    let (base, proxies) = timeout_at(deadline, read_ready_route(mihomo))
+        .await
+        .context("Timed out reading the active route before the ChatGPT recheck")??;
     let root = default_group(config, Some(&base.mode.to_string())).unwrap_or("DIRECT");
     let before = active_node_name(&proxies, root);
     let verge = Config::verge().await.latest_arc();
+    ensure!(
+        !verge.enable_tun_mode.unwrap_or_default() || base.tun.enable,
+        "Mihomo has not enabled TUN"
+    );
     let preferred = verge.preferred_regions.as_deref().and_then(|regions| regions.first());
-    if let Some(node) = before {
+    if let Some(region) = preferred {
         ensure!(
-            matches_preference(node, preferred.map(String::as_str)),
-            "Active node is outside the preferred region"
+            before.is_some_and(|node| matches_preference(node, Some(region.as_str()))),
+            "Active node is missing or outside the preferred region"
         );
+        if let Some(group) = preferred_route(config).filter(|group| root == *group || root == "GLOBAL") {
+            let profiles = Config::profiles().await.latest_arc();
+            let members = proxies
+                .proxies
+                .get(group)
+                .and_then(|group| group.all.as_ref())
+                .context("Preferred region selector is unavailable")?;
+            let ranked = match ranking {
+                Some(selection)
+                    if selection.generation == generation
+                        && selection.region == *region
+                        && selection.group == group
+                        && selection.profile.as_deref() == profiles.current.as_deref()
+                        && selection.nodes.iter().all(|name| members.contains(name)) =>
+                {
+                    selection.nodes
+                }
+                _ => {
+                    rank_candidates(
+                        mihomo,
+                        members
+                            .iter()
+                            .filter(|name| {
+                                matches_preference(name, Some(region))
+                                    && active_node_name(&proxies, name) == Some(name.as_str())
+                            })
+                            .cloned()
+                            .collect(),
+                    )
+                    .await
+                }
+            };
+            ensure!(
+                !ranked.is_empty(),
+                "No node in the preferred region passed the ChatGPT check"
+            );
+            let mut attempts = RankedAttempts::new(ranked.len());
+            let mut expected = before;
+            loop {
+                let name = ranked[attempts.current()].as_str();
+                let check_context = async || {
+                    let settings = Config::verge().await.latest_arc();
+                    ensure!(
+                        manager.current_core_readiness_generation() == Some(generation)
+                            && std::sync::Arc::ptr_eq(&runtime, &Config::runtime().await.latest_arc())
+                            && settings.preferred_regions == verge.preferred_regions
+                            && settings.enable_system_proxy == verge.enable_system_proxy
+                            && settings.enable_tun_mode == verge.enable_tun_mode
+                            && Config::profiles().await.latest_arc().current == profiles.current,
+                        "Connection settings changed during preferred-region validation"
+                    );
+                    Ok::<_, anyhow::Error>(())
+                };
+                check_context().await?;
+                let live = read_live_proxies(mihomo).await?;
+                ensure!(
+                    active_node_name(&live, root) == expected,
+                    "Active route changed during preferred-region validation"
+                );
+                if expected != Some(name) {
+                    mihomo.select_node_for_group(group, name).await?;
+                    let live = read_live_proxies(mihomo).await?;
+                    ensure!(
+                        active_node_name(&live, root) == Some(name),
+                        "Preferred node was not applied"
+                    );
+                }
+                expected = Some(name);
+                let result = request_chatgpt(base.mixed_port, Instant::now() + RECHECK_TIMEOUT).await;
+                check_context().await?;
+                let live = read_live_proxies(mihomo).await?;
+                ensure!(
+                    active_node_name(&live, root) == expected,
+                    "Active route changed during ChatGPT request"
+                );
+                clash_verge_logging::logging!(
+                    info,
+                    clash_verge_logging::Type::Core,
+                    "Preferred region {region}, rank {}, node {name}, ChatGPT GET: {result:?}",
+                    attempts.current() + 1
+                );
+                match attempts.advance(result.is_ok()) {
+                    AttemptResult::Continue => {}
+                    AttemptResult::Verified => {
+                        crate::core::notify::announce(crate::core::notify::Refresh::Proxies);
+                        return Ok(Some(name.to_owned()));
+                    }
+                    AttemptResult::Exhausted => {
+                        crate::core::notify::announce(crate::core::notify::Refresh::Proxies);
+                        return result
+                            .map(|()| None)
+                            .context("All ranked candidates in the preferred region failed ChatGPT validation");
+                    }
+                }
+            }
+        }
     }
-    chatgpt_delay(mihomo, root).await?;
-    let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{}", base.mixed_port))?;
-    let response = reqwest::Client::builder()
-        .proxy(proxy)
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(3))
-        .build()?
-        .get(CHATGPT_CONNECTION_TEST)
-        .send()
-        .await?;
-    ensure!(
-        response.status() == reqwest::StatusCode::OK,
-        "ChatGPT did not return HTTP 200"
-    );
-    ensure!(
-        response.content_length().is_none_or(|length| length <= 8192),
-        "Unexpected ChatGPT response length"
-    );
-    let body = response.json::<serde_json::Value>().await?;
-    ensure!(
-        body.get("cookie_consent_required")
-            .and_then(serde_json::Value::as_bool)
-            .is_some(),
-        "ChatGPT did not return a valid response"
-    );
-    let live = mihomo.get_proxies().await?;
+    let request = request_chatgpt(base.mixed_port, deadline).await;
+    if let Err(error) = request {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let budget = remaining.min(DIAGNOSTIC_DELAY_TIMEOUT);
+        if !budget.is_zero() {
+            let diagnostic = tokio::time::timeout(budget, chatgpt_delay(mihomo, root, budget)).await;
+            clash_verge_logging::logging!(
+                warn,
+                clash_verge_logging::Type::Core,
+                "ChatGPT HTTP request failed; diagnostic group delay for {root}: {diagnostic:?}"
+            );
+        }
+        return Err(error).context("ChatGPT HTTP request failed during the recheck");
+    }
+    let live = timeout_at(
+        deadline,
+        wait_for_selection_api(|| async { Ok(mihomo.get_proxies().await?) }),
+    )
+    .await
+    .context("Timed out confirming the active route after the ChatGPT recheck")??;
     ensure!(
         manager.current_core_readiness_generation() == Some(generation)
             && std::sync::Arc::ptr_eq(&runtime, &Config::runtime().await.latest_arc())
@@ -300,6 +427,42 @@ pub(crate) async fn recheck_active_route() -> Result<Option<String>> {
         "The active route changed during ChatGPT validation"
     );
     Ok(before.map(str::to_owned))
+}
+
+async fn read_live_proxies(mihomo: &Mihomo) -> Result<Proxies> {
+    wait_for_selection_api(|| async { Ok(mihomo.get_proxies().await?) }).await
+}
+
+async fn request_chatgpt(mixed_port: u16, deadline: Instant) -> Result<()> {
+    timeout_at(deadline, async {
+        let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{}", mixed_port))?;
+        let response = reqwest::Client::builder()
+            .proxy(proxy)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?
+            .get(CHATGPT_CONNECTION_TEST)
+            .send()
+            .await?;
+        ensure!(
+            response.status() == reqwest::StatusCode::OK,
+            "ChatGPT returned HTTP {}",
+            response.status()
+        );
+        ensure!(
+            response.content_length().is_none_or(|length| length <= 8192),
+            "Unexpected ChatGPT response length"
+        );
+        let body = response.json::<serde_json::Value>().await?;
+        ensure!(
+            body.get("cookie_consent_required")
+                .and_then(serde_json::Value::as_bool)
+                .is_some(),
+            "ChatGPT did not return a valid response"
+        );
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
+    .context("ChatGPT HTTP request timed out during the recheck")?
 }
 
 pub(crate) async fn select_before_connect(require_active_proxy: bool) -> Result<()> {
@@ -318,8 +481,9 @@ pub(super) async fn select_on_startup(manager: &super::CoreManager) -> Result<()
 
 async fn validate_connection(manager: &super::CoreManager, require_active_proxy: bool) -> Result<()> {
     tokio::time::timeout(Duration::from_secs(15), async {
-        let _selection = CONNECTION_SELECTION.lock().await;
-        select_for_connection(require_active_proxy, manager).await
+        let mut selection = CONNECTION_SELECTION.lock().await;
+        *selection = None;
+        select_for_connection(require_active_proxy, manager, &mut selection).await
     })
     .await
     .context("ChatGPT connection validation timed out")?
@@ -335,18 +499,19 @@ fn verified_chatgpt_delay(proxy: &Proxy, delay: u32) -> Option<u32> {
     (delay > 0 && u32::from(latest.delay) == delay).then_some(delay)
 }
 
-async fn chatgpt_delay(mihomo: &Mihomo, name: &str) -> Result<u32> {
+async fn chatgpt_delay(mihomo: &Mihomo, name: &str, probe_timeout: Duration) -> Result<u32> {
     let name_encoded = utf8_percent_encode(name, NON_ALPHANUMERIC);
     let path = format!("/proxies/{name_encoded}/delay");
+    let timeout_ms = probe_timeout.as_millis().to_string();
     let response = mihomo
         .load_ctx()
         .build_request(reqwest::Method::GET, &path)?
         .query(&[
             ("url", CHATGPT_CONNECTION_TEST),
-            ("timeout", "3000"),
+            ("timeout", timeout_ms.as_str()),
             ("expected", "200"),
         ])
-        .timeout(Duration::from_secs(4))
+        .timeout(probe_timeout + Duration::from_secs(1))
         .send()
         .await?
         .error_for_status()?
@@ -383,7 +548,11 @@ where
     .context("Mihomo selection API probe failed")
 }
 
-async fn select_for_connection(require_active_proxy: bool, manager: &super::CoreManager) -> Result<()> {
+async fn select_for_connection(
+    require_active_proxy: bool,
+    manager: &super::CoreManager,
+    selection: &mut Option<RankedSelection>,
+) -> Result<()> {
     let verge = Config::verge().await.latest_arc();
     let preferences = verge.preferred_regions.as_deref().unwrap_or_default();
     if require_active_proxy && !crate::core::notify::desktop::proxy_enabled(&verge) {
@@ -400,15 +569,7 @@ async fn select_for_connection(require_active_proxy: bool, manager: &super::Core
         .context("No runtime configuration for proxy selection")?;
 
     let mihomo = Handle::mihomo();
-    let (base, proxies) = wait_for_selection_api(|| async {
-        let base = mihomo
-            .get_base_config()
-            .await
-            .context("Could not read Mihomo /configs")?;
-        let proxies = mihomo.get_proxies().await.context("Could not read Mihomo /proxies")?;
-        Ok((base, proxies))
-    })
-    .await?;
+    let (base, proxies) = read_ready_route(mihomo).await?;
     let root = default_group(config, Some(&base.mode.to_string())).unwrap_or("DIRECT");
     ensure!(proxies.proxies.contains_key(root), "Default proxy route is unavailable");
     let preferred = preferences.first().map(String::as_str);
@@ -431,7 +592,7 @@ async fn select_for_connection(require_active_proxy: bool, manager: &super::Core
                 "No node matches the preferred region"
             );
         }
-        chatgpt_delay(mihomo, root).await?;
+        chatgpt_delay(mihomo, root, SELECTION_DELAY_TIMEOUT).await?;
         ensure!(
             manager.current_core_readiness_generation() == Some(generation)
                 && std::sync::Arc::ptr_eq(&runtime, &Config::runtime().await.latest_arc()),
@@ -455,26 +616,12 @@ async fn select_for_connection(require_active_proxy: bool, manager: &super::Core
         .filter(|name| matches_preference(name, preferred))
         .map(|name| (*name).to_owned())
         .collect();
-    let best = stream::iter(eligible)
-        .map(|member| async move {
-            let delay = chatgpt_delay(mihomo, &member).await.ok()?;
-            Some((delay, member))
-        })
-        .buffer_unordered(32)
-        .filter_map(std::future::ready)
-        .fold(None, |best, candidate| async move {
-            Some(match best {
-                Some(best) => candidate.min(best),
-                None => candidate,
-            })
-        })
-        .await
-        .context(if preferred.is_some() {
-            "No node in the preferred region passed the ChatGPT check"
-        } else {
-            "No candidate passed the ChatGPT check"
-        })?;
-    let (_, member) = best;
+    let ranked = rank_candidates(mihomo, eligible).await;
+    let member = ranked.first().context(if preferred.is_some() {
+        "No node in the preferred region passed the ChatGPT check"
+    } else {
+        "No candidate passed the ChatGPT check"
+    })?;
     {
         let verge = Config::verge().await.data_arc();
         let latest = Config::profiles().await.data_arc();
@@ -517,7 +664,30 @@ async fn select_for_connection(require_active_proxy: bool, manager: &super::Core
             && active_node_name(&live, root) == Some(member.as_str()),
         "The proxy route that passed the ChatGPT test was not applied"
     );
+    if let Some(region) = preferred {
+        *selection = Some(RankedSelection {
+            generation,
+            profile: current.as_deref().map(str::to_owned),
+            region: region.to_owned(),
+            group: group_name.to_owned(),
+            nodes: ranked,
+        });
+    }
     Ok(())
+}
+
+async fn rank_candidates(mihomo: &Mihomo, eligible: Vec<String>) -> Vec<String> {
+    let mut timed: Vec<_> = stream::iter(eligible)
+        .map(|member| async move {
+            let delay = chatgpt_delay(mihomo, &member, SELECTION_DELAY_TIMEOUT).await.ok()?;
+            Some((delay, member))
+        })
+        .buffer_unordered(32)
+        .filter_map(std::future::ready)
+        .collect()
+        .await;
+    timed.sort_unstable();
+    timed.into_iter().map(|(_, name)| name).collect()
 }
 
 #[cfg(test)]

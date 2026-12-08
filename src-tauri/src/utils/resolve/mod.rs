@@ -255,11 +255,11 @@ async fn init_core_manager(_reconnect: bool) -> bool {
     match CoreManager::global().init().await {
         Ok(initialized) => {
             #[cfg(windows)]
-            if _reconnect {
+            {
                 use crate::core::notify::desktop::{notify_connected, notify_connection_failed, proxy_enabled};
                 if initialized && proxy_enabled(&Config::verge().await.data_arc()) {
                     notify_connected().await;
-                } else {
+                } else if _reconnect {
                     notify_connection_failed();
                 }
             }

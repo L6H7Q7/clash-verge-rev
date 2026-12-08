@@ -129,6 +129,10 @@ pub async fn save_proxy_ports(settings: ProxyPortSettings) -> Result<SaveProxyPo
     announce(Refresh::Clash);
     announce(Refresh::Verge);
     logging!(info, Type::Config, "Proxy port configuration applied and persisted");
+    #[cfg(windows)]
+    if was_running {
+        crate::core::notify::desktop::notify_connected().await;
+    }
     Ok(SaveProxyPortsOutcome::Saved)
 }
 
