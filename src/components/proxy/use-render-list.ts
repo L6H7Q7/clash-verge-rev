@@ -64,6 +64,7 @@ type GroupCache = {
   headState: HeadState
   col: number
   latencyTimeout: number | undefined
+  regionOrder: readonly string[] | null | undefined
   /// This group's own delays. Compared by identity so that a test settling in one group
   /// does not throw away every other group's sorted order.
   delays: DelaySnapshot | undefined
@@ -130,6 +131,7 @@ export const useRenderList = (
   const { width } = useWindowWidth()
   const [headStates, setHeadState] = useHeadStateNew()
   const latencyTimeout = verge?.default_latency_timeout
+  const regionOrder = verge?.region_order
   const { data: runtimeConfig } = useRuntimeConfig(!!isChainMode)
   const runtimeProxies = (
     runtimeConfig as RuntimeConfigWithProxySequence | null
@@ -273,6 +275,7 @@ export const useRenderList = (
         cached.headState === headState &&
         cached.col === col &&
         cached.latencyTimeout === latencyTimeout &&
+        cached.regionOrder === regionOrder &&
         cached.delays === groupDelays.get(group.name)
       ) {
         return cached.items
@@ -301,6 +304,7 @@ export const useRenderList = (
             matchWholeWord: headState.filterMatchWholeWord,
             useRegularExpression: headState.filterUseRegularExpression,
           },
+          regionOrder,
         )
         if (!useRule) {
           ret.push({ type: 1, key: `head-${group.name}`, group, headState })
@@ -337,6 +341,7 @@ export const useRenderList = (
         headState,
         col,
         latencyTimeout: latencyTimeout!,
+        regionOrder,
         delays: groupDelays.get(group.name),
         items: ret,
       })
@@ -363,6 +368,7 @@ export const useRenderList = (
     latencyTimeout,
     mode,
     proxyView,
+    regionOrder,
     renderGroups,
     selectedGroup,
   ])

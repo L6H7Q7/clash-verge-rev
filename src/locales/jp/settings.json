@@ -17,12 +17,15 @@
       },
       "tooltips": {
         "preferredRegions": "Select regions in priority order for startup with system proxy or TUN.",
+        "regionOrder": "ドラッグで地域の順序を変更します。プロキシページのノードはこの順序で並びます（同一地域内は遅延順、既定の並び替え時のみ）。",
         "updateProfileBeforeConnect": "When system proxy or TUN is enabled at startup, refresh the active subscription first. If the update fails, use its cached configuration.",
         "silentStart": "アプリケーションを起動すると、バックグラウンドモードで実行され、アプリケーションパネルは表示されません。"
       },
       "fields": {
         "autoConnectAtLaunch": "Connect When the App Opens",
         "preferredRegions": "Region Preferences",
+        "regionOrder": "地域の並び順",
+        "regionOrderReset": "既定の順序に戻す",
         "noPreferredRegions": "None selected",
         "updateProfileBeforeConnect": "Update Subscription Before Connecting",
         "autoLaunch": "自動起動",

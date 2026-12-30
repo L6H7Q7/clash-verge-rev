@@ -17,12 +17,15 @@
       },
       "tooltips": {
         "preferredRegions": "Select regions in priority order for startup with system proxy or TUN.",
+        "regionOrder": "Drag to arrange the region order used to sort nodes on the proxy page (by latency within a region, default sort only).",
         "updateProfileBeforeConnect": "When system proxy or TUN is enabled at startup, refresh the active subscription first. If the update fails, use its cached configuration.",
         "silentStart": "Запускать программу в фоновом режиме без отображения окна"
       },
       "fields": {
         "autoConnectAtLaunch": "Connect When the App Opens",
         "preferredRegions": "Region Preferences",
+        "regionOrder": "Region Order",
+        "regionOrderReset": "Reset order",
         "noPreferredRegions": "None selected",
         "updateProfileBeforeConnect": "Update Subscription Before Connecting",
         "autoLaunch": "Автозапуск",

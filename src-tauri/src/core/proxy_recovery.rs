@@ -92,9 +92,54 @@ pub(crate) async fn restore() -> Result<()> {
     if tokio::fs::try_exists(dirs::app_home_dir()?.join(RECORD)).await? {
         run("Restore", &[]).await?;
     }
-    Ok(())
+    // The restored snapshot itself can hold an enabled loopback proxy when a previous
+    // exit was forced, so never stop at whatever `Restore` left behind.
+    disable_leftover_loopback_proxy().await
+}
+
+/// A forced exit skips the clean restore and leaves the OS proxy pointing at our
+/// loopback listener with no record left to restore from. In that case turning the
+/// system proxy off has to write the disabled state itself instead of relying on
+/// `Restore`, which would otherwise do nothing and keep the switch stuck on.
+async fn disable_leftover_loopback_proxy() -> Result<()> {
+    tokio::task::spawn_blocking(|| -> Result<()> {
+        let current = sysproxy::Sysproxy::get_system_proxy()?;
+        if !current.enable || !is_loopback_host(&current.host) {
+            return Ok(());
+        }
+        let disabled = sysproxy::Sysproxy {
+            enable: false,
+            ..current
+        };
+        disabled.set_system_proxy()?;
+        Ok(())
+    })
+    .await?
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    matches!(
+        host.trim().to_ascii_lowercase().as_str(),
+        "127.0.0.1" | "localhost" | "::1" | "[::1]"
+    )
 }
 
 pub(crate) async fn recover_stale() -> Result<()> {
-    run("Recover", &[]).await
+    run("Recover", &[]).await?;
+    disable_leftover_loopback_proxy().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_loopback_host;
+
+    #[test]
+    fn loopback_hosts_are_recognised() {
+        assert!(is_loopback_host("127.0.0.1"));
+        assert!(is_loopback_host(" localhost "));
+        assert!(is_loopback_host("::1"));
+        assert!(is_loopback_host("[::1]"));
+        assert!(!is_loopback_host("10.0.0.1"));
+        assert!(!is_loopback_host(""));
+    }
 }

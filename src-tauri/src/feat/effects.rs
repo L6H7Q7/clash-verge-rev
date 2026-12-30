@@ -78,6 +78,7 @@ verge_registry! {
     preferred_regions => [ClashConfig, TrayMenu];
     #[cfg(not(windows))]
     preferred_regions => NoEffect;
+    region_order => NoEffect;
     enable_silent_start => NoEffect;
     enable_system_proxy => [SystemProxy, TrayMenu, TrayTooltip, TrayIcon];
     enable_proxy_guard => [SystemProxy];

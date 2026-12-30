@@ -1,6 +1,7 @@
 import delayManager from '@/services/delay'
 import { memberDetails } from '@/types/proxy-view'
 import { compareByDelay, DEFAULT_DELAY_TIMEOUT } from '@/utils/delay'
+import { regionSortKey } from '@/utils/region'
 import { compileStringMatcher } from '@/utils/search-matcher'
 
 import type { ResolvedMemberOccurrence } from './use-render-list'
@@ -20,9 +21,10 @@ export function filterSort(
   sortType: ProxySortType,
   latencyTimeout?: number,
   searchState?: ProxySearchState,
+  regionOrder?: readonly string[] | null,
 ) {
   const fp = filterProxies(proxies, groupName, filterText, searchState)
-  const sp = sortProxies(fp, groupName, sortType, latencyTimeout)
+  const sp = sortProxies(fp, groupName, sortType, latencyTimeout, regionOrder)
   return sp
 }
 
@@ -87,9 +89,13 @@ function sortProxies(
   groupName: string,
   sortType: ProxySortType,
   latencyTimeout?: number,
+  regionOrder?: readonly string[] | null,
 ) {
   if (!proxies) return []
-  if (sortType === 0) return proxies
+  if (sortType === 0) {
+    if (!regionOrder || regionOrder.length === 0) return proxies
+    return sortNodesByRegion(proxies, groupName, regionOrder)
+  }
 
   const effectiveTimeout =
     typeof latencyTimeout === 'number' && latencyTimeout > 0
@@ -111,4 +117,36 @@ function sortProxies(
   }
 
   return list
+}
+
+/**
+ * Region order only moves selectable nodes; group entries keep their positions, like
+ * the Android proxy list does.
+ */
+function sortNodesByRegion(
+  proxies: ResolvedMemberOccurrence[],
+  groupName: string,
+  regionOrder: readonly string[],
+) {
+  const nodes: { occurrence: ResolvedMemberOccurrence; key: number }[] = []
+  for (const occurrence of proxies) {
+    if (occurrence.member.kind !== 'node') continue
+    nodes.push({
+      occurrence,
+      key: regionSortKey(
+        regionOrder,
+        occurrence.member.ref.name,
+        delayManager.getDelayFix(occurrence.member, groupName),
+      ),
+    })
+  }
+  if (nodes.length < 2) return proxies
+
+  nodes.sort((a, b) => a.key - b.key)
+  let index = 0
+  return proxies.map((occurrence) =>
+    occurrence.member.kind === 'node'
+      ? nodes[index++].occurrence
+      : occurrence,
+  )
 }

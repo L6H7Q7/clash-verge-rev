@@ -1,9 +1,10 @@
-import React, { useRef } from 'react'
+import React, { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { DialogRef, Switch, TooltipIcon } from '@/components/base'
 import ProxyControlSwitches from '@/components/shared/proxy-control-switches'
-import { RegionPreferencesEditor } from '@/components/shared/region-preferences'
+import { RegionSettingsDialog } from '@/components/shared/region-preferences'
+import { useRegionLabels } from '@/hooks/use-region-labels'
 import { useVerge } from '@/hooks/use-verge'
 import getSystem from '@/utils/get-system'
 
@@ -29,6 +30,9 @@ const SettingSystem = ({ onError }: Props) => {
 
   const sysproxyRef = useRef<DialogRef>(null)
   const tunRef = useRef<DialogRef>(null)
+  const regionLabels = useRegionLabels()
+  const [regionDialogOpen, setRegionDialogOpen] = useState(false)
+  const preferredRegion = verge?.preferred_regions?.[0] ?? ''
 
   const onSwitchFormat = (
     _e: React.ChangeEvent<HTMLInputElement>,
@@ -39,7 +43,8 @@ const SettingSystem = ({ onError }: Props) => {
   }
 
   return (
-    <SettingList title={t('settings.sections.system.title')}>
+    <>
+      <SettingList title={t('settings.sections.system.title')}>
       <SysproxyViewer ref={sysproxyRef} />
       <TunViewer ref={tunRef} />
 
@@ -124,10 +129,9 @@ const SettingSystem = ({ onError }: Props) => {
       {OS === 'windows' && (
         <SettingItem
           label={t('settings.sections.system.fields.preferredRegions')}
-          secondary={t('settings.sections.system.tooltips.preferredRegions')}
-        >
-          <RegionPreferencesEditor />
-        </SettingItem>
+          secondary={regionLabels.summary(preferredRegion)}
+          onClick={() => setRegionDialogOpen(true)}
+        />
       )}
 
       <SettingItem
@@ -150,7 +154,14 @@ const SettingSystem = ({ onError }: Props) => {
           <Switch edge="end" />
         </GuardState>
       </SettingItem>
-    </SettingList>
+      </SettingList>
+      {OS === 'windows' && (
+        <RegionSettingsDialog
+          open={regionDialogOpen}
+          onClose={() => setRegionDialogOpen(false)}
+        />
+      )}
+    </>
   )
 }
 

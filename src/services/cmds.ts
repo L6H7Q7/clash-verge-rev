@@ -165,6 +165,14 @@ export async function forgetSelectedNode(groupName: string) {
   return commands.forgetSelectedNode(groupName)
 }
 
+export async function getConnectNodeCandidates() {
+  return commands.getConnectNodeCandidates()
+}
+
+export async function setConnectNode(node: string | null) {
+  return commands.setConnectNode(node)
+}
+
 export async function getProxyView(): Promise<ProxyViewV1> {
   const view = await commands.getProxyView()
   if (view.schemaVersion !== 1) {

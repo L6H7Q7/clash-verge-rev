@@ -1383,6 +1383,8 @@ export interface TranslationResources {
             autoLaunch: string
             noPreferredRegions: string
             preferredRegions: string
+            regionOrder: string
+            regionOrderReset: string
             silentStart: string
             updateProfileBeforeConnect: string
           }
@@ -1399,6 +1401,7 @@ export interface TranslationResources {
           }
           tooltips: {
             preferredRegions: string
+            regionOrder: string
             silentStart: string
             updateProfileBeforeConnect: string
           }

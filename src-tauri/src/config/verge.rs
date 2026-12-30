@@ -88,6 +88,9 @@ pub struct IVerge {
     pub auto_connect_use_tun: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preferred_regions: Option<Vec<std::string::String>>,
+    /// User-arranged region order for node lists; region codes such as "HK", "JP".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region_order: Option<Vec<std::string::String>>,
 
     pub enable_silent_start: Option<bool>,
 
@@ -490,6 +493,9 @@ impl IVerge {
         }
         if let Some(regions) = patch.preferred_regions.as_ref() {
             self.preferred_regions = Some(regions.iter().take(1).cloned().collect());
+        }
+        if let Some(order) = patch.region_order.as_ref() {
+            self.region_order = Some(order.clone());
         }
         patch!(enable_silent_start);
         patch!(enable_hover_jump_navigator);

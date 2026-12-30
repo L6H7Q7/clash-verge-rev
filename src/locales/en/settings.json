@@ -17,12 +17,15 @@
       },
       "tooltips": {
         "preferredRegions": "Choose one region. Clash tests only its nodes for ChatGPT and reports a failure if none respond.",
+        "regionOrder": "Drag to arrange the region order used to sort nodes on the proxy page (by latency within a region, default sort only).",
         "updateProfileBeforeConnect": "When system proxy or TUN is enabled at startup, refresh the active subscription first. If the update fails, use its cached configuration.",
         "silentStart": "Start the program in background mode without displaying the panel"
       },
       "fields": {
         "autoConnectAtLaunch": "Connect When the App Opens",
         "preferredRegions": "Region Preferences",
+        "regionOrder": "Region Order",
+        "regionOrderReset": "Reset order",
         "noPreferredRegions": "Off",
         "updateProfileBeforeConnect": "Update Subscription Before Connecting",
         "autoLaunch": "Auto Launch",

@@ -17,12 +17,15 @@
       },
       "tooltips": {
         "preferredRegions": "只選一個地區，僅在該地區測速 ChatGPT。全部失敗時只提醒，不自動切換。",
+        "regionOrder": "拖動調整地區順序，代理頁的節點按該順序排列（同地區內按延遲，僅預設排序時生效）。",
         "updateProfileBeforeConnect": "When system proxy or TUN is enabled at startup, refresh the active subscription first. If the update fails, use its cached configuration.",
         "silentStart": "程序啟動時以後台模式執行，不顯示程序面板"
       },
       "fields": {
         "autoConnectAtLaunch": "Connect When the App Opens",
         "preferredRegions": "Region Preferences",
+        "regionOrder": "地區排序",
+        "regionOrderReset": "恢復預設順序",
         "noPreferredRegions": "關閉",
         "updateProfileBeforeConnect": "Update Subscription Before Connecting",
         "autoLaunch": "開機自啟",

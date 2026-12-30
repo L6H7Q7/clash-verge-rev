@@ -247,3 +247,19 @@ pub async fn get_clash_logs() -> CmdResult<Vec<std::string::String>> {
     let logs = CoreManager::global().get_clash_logs().await.unwrap_or_default();
     Ok(logs)
 }
+
+/// Nodes the manual connection picker may offer for the active profile.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_connect_node_candidates() -> CmdResult<Vec<std::string::String>> {
+    crate::core::manager::region_selection::connection_candidates()
+        .await
+        .with_error_code("CONNECT_CANDIDATES_FAILED")
+}
+
+/// Pin the node for the next manual connection; `None` clears the pending choice.
+#[tauri::command]
+#[specta::specta]
+pub fn set_connect_node(node: Option<std::string::String>) {
+    crate::core::manager::region_selection::set_manual_connection_node(node);
+}

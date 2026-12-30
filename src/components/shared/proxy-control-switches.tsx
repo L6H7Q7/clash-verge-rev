@@ -17,8 +17,11 @@ import { useServiceUninstaller } from '@/hooks/use-service-uninstaller'
 import { useSystemProxyState } from '@/hooks/use-system-proxy-state'
 import { useSystemState } from '@/hooks/use-system-state'
 import { useVerge } from '@/hooks/use-verge'
+import { setConnectNode } from '@/services/cmds'
 import { showNotice } from '@/services/notice-service'
 import { requestService } from '@/services/service-request'
+
+import { ConnectNodePicker } from './connect-node-picker'
 
 interface ProxySwitchProps {
   label?: string
@@ -146,10 +149,27 @@ const ProxyControlSwitches = ({
 
   const { enable_tun_mode } = verge ?? {}
 
+  // Without a region preference, turning the system proxy on asks for the node first.
+  // TUN mode is only a mode switch and never asks.
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const needsNodePicker = (value: boolean) =>
+    value &&
+    OS_PLATFORM === 'win32' &&
+    !(verge?.preferred_regions ?? []).length
+
+  const handleNodePicked = async (node: string) => {
+    await setConnectNode(node)
+    await toggleSystemProxy(true)
+  }
+
   // Enabling needs a running core; disabling only writes OS state and must stay available.
   const handleSystemProxyToggle = async (value: boolean) => {
     if (value && !isLoading && runState.mode === 'NotRunning') {
       showNotice.error('settings.feedback.errors.sysproxy.coreNotReady')
+      return false
+    }
+    if (needsNodePicker(value)) {
+      setPickerOpen(true)
       return false
     }
     await toggleSystemProxy(value)
@@ -231,6 +251,11 @@ const ProxyControlSwitches = ({
 
       <SysproxyViewer ref={sysproxyRef} />
       <TunViewer ref={tunRef} />
+      <ConnectNodePicker
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        onPick={handleNodePicked}
+      />
     </Box>
   )
 }

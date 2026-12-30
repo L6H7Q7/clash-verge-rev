@@ -29,6 +29,19 @@ struct RankedSelection {
 
 static CONNECTION_SELECTION: tokio::sync::Mutex<Option<RankedSelection>> = tokio::sync::Mutex::const_new(None);
 
+/// Node the user picked for the next manual connection; consumed by `select_for_connection`.
+static MANUAL_CONNECTION_NODE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub(crate) fn set_manual_connection_node(node: Option<String>) {
+    if let Ok(mut slot) = MANUAL_CONNECTION_NODE.lock() {
+        *slot = node;
+    }
+}
+
+fn take_manual_connection_node() -> Option<String> {
+    MANUAL_CONNECTION_NODE.lock().ok().and_then(|mut slot| slot.take())
+}
+
 const REGIONS: [(&str, &str); 11] = [
     ("HK", r"香港|🇭🇰|\b(?:HK|HKG|Hong[ -]?Kong)\b"),
     ("TW", r"台湾|台灣|臺灣|🇹🇼|\b(?:TW|TWN|Taiwan|Taipei)\b"),
@@ -191,6 +204,27 @@ pub(crate) async fn current_default_node() -> Option<String> {
     active_node_name(&proxies, group).map(str::to_owned)
 }
 
+/// Leaves the manual connection picker can offer before a connection starts.
+pub(crate) async fn connection_candidates() -> Result<Vec<String>> {
+    let runtime = Config::runtime().await.latest_arc();
+    let config = runtime
+        .config
+        .as_ref()
+        .context("No runtime configuration for node candidates")?;
+    let mihomo = Handle::mihomo();
+    let (base, proxies) = read_ready_route(mihomo).await?;
+    let root = default_group(config, Some(&base.mode.to_string())).unwrap_or("DIRECT");
+    if !proxies.proxies.contains_key(root) {
+        return Ok(Vec::new());
+    }
+    let group = automatic_group(&proxies, root);
+    if !proxies.proxies.contains_key(group) {
+        return Ok(Vec::new());
+    }
+    let candidates = collect_candidates(&proxies, group, &[]);
+    Ok(candidates.keys().map(|name| (*name).to_owned()).collect())
+}
+
 const PREFERRED_ROUTE: &str = "🌏 Clash Verge preferred region";
 
 fn preferred_route(config: &serde_yaml_ng::Mapping) -> Option<&str> {
@@ -201,6 +235,56 @@ fn preferred_route(config: &serde_yaml_ng::Mapping) -> Option<&str> {
         .get("name")?
         .as_str()
         .filter(|name| name.starts_with(PREFERRED_ROUTE))
+}
+
+/// Targets that carry no proxy traffic and keep their meaning in every mode.
+const NON_PROXY_TARGETS: [&str; 7] = [
+    "DIRECT",
+    "REJECT",
+    "REJECT-DROP",
+    "PASS",
+    "PASS-RULE",
+    "COMPATIBLE",
+    "DNS",
+];
+/// A MATCH that deliberately blocks or passes is not redirected to the preferred route.
+const PRESERVED_MATCH_TARGETS: [&str; 4] = ["REJECT", "REJECT-DROP", "PASS", "PASS-RULE"];
+
+enum Retarget {
+    Changed(String),
+    Unchanged,
+    Unsupported,
+}
+
+fn has_any_target(target: &str, targets: &[&str]) -> bool {
+    targets.iter().any(|item| target.eq_ignore_ascii_case(item))
+}
+
+/// Rewrite one rule so that its proxy target goes through the preferred route.
+/// `Unsupported` means the rule is left alone: logic rules and malformed entries.
+fn retarget_rule(rule: &str, route: &str) -> Retarget {
+    let mut fields = rule.split(',').collect::<Vec<_>>();
+    let kind = fields.first().map_or("", |field| field.trim());
+    if kind.eq_ignore_ascii_case("MATCH") {
+        let Some(target) = fields.get(1).map(|field| field.trim()) else {
+            return Retarget::Unsupported;
+        };
+        if target == route || has_any_target(target, &PRESERVED_MATCH_TARGETS) {
+            return Retarget::Unchanged;
+        }
+        return Retarget::Changed(format!("MATCH,{route}"));
+    }
+    // A logic rule keeps commas inside its parenthesised payload, so the third
+    // comma-separated field is not the target.
+    if fields.len() < 3 || fields[1].contains('(') {
+        return Retarget::Unsupported;
+    }
+    let target = fields[2].trim();
+    if target == route || has_any_target(target, &NON_PROXY_TARGETS) {
+        return Retarget::Unchanged;
+    }
+    fields[2] = route;
+    Retarget::Changed(fields.join(","))
 }
 
 pub(crate) fn restrict_preferred_route(config: &mut serde_yaml_ng::Mapping, region: &str) {
@@ -248,16 +332,35 @@ pub(crate) fn restrict_preferred_route(config: &mut serde_yaml_ng::Mapping, regi
     }
     let rules = config.entry("rules".into()).or_insert(Value::Sequence(Vec::new()));
     if let Some(rules) = rules.as_sequence_mut() {
-        let preferred_rule = Value::String(format!("MATCH,{route}"));
-        if let Some(tail) = rules.iter_mut().find(|entry| {
-            entry
-                .as_str()
-                .and_then(|rule| rule.split_once(','))
+        let mut rewritten = 0usize;
+        let mut skipped = 0usize;
+        let mut has_match = false;
+        for entry in rules.iter_mut() {
+            let Some(rule) = entry.as_str() else { continue };
+            if rule
+                .split_once(',')
                 .is_some_and(|(kind, _)| kind.trim().eq_ignore_ascii_case("MATCH"))
-        }) {
-            *tail = preferred_rule;
-        } else {
-            rules.push(preferred_rule);
+            {
+                has_match = true;
+            }
+            match retarget_rule(rule, &route) {
+                Retarget::Changed(next) => {
+                    *entry = Value::String(next);
+                    rewritten += 1;
+                }
+                Retarget::Unchanged => {}
+                Retarget::Unsupported => skipped += 1,
+            }
+        }
+        if !has_match {
+            rules.push(Value::String(format!("MATCH,{route}")));
+        }
+        if rewritten > 0 || skipped > 0 {
+            clash_verge_logging::logging!(
+                info,
+                clash_verge_logging::Type::Core,
+                "Preferred route {route}: retargeted {rewritten} rules, skipped {skipped}"
+            );
         }
     }
 }
@@ -609,11 +712,17 @@ async fn select_for_connection(
         .and_then(|item| item.selected.as_deref())
         .unwrap_or_default();
     let manual = if preferences.is_empty() { selected } else { &[] };
+    let manual_node = if preferences.is_empty() {
+        take_manual_connection_node()
+    } else {
+        None
+    };
     let candidates = collect_candidates(&proxies, group_name, manual);
     let preferred_path = preferred.is_some() && root == "GLOBAL";
     let eligible: Vec<String> = candidates
         .keys()
         .filter(|name| matches_preference(name, preferred))
+        .filter(|name| manual_node.as_deref().is_none_or(|node| **name == node))
         .map(|name| (*name).to_owned())
         .collect();
     let ranked = rank_candidates(mihomo, eligible).await;
@@ -807,5 +916,75 @@ mod tests {
         assert_eq!(default_group(&config, Some("direct")), None);
         assert_eq!(default_group(&serde_yaml_ng::from_str("mode: direct")?, None), None);
         Ok(())
+    }
+
+    #[test]
+    fn preferred_route_retargets_every_proxy_rule() -> anyhow::Result<()> {
+        let yaml = r#"
+mode: rule
+proxy-groups:
+  - name: 昆仑 Cloud
+    type: select
+    proxies: [自动选择]
+  - name: GLOBAL
+    type: select
+    proxies: [DIRECT]
+rules:
+  - DOMAIN-KEYWORD,google,昆仑 Cloud
+  - IP-CIDR,91.108.4.0/22,昆仑 Cloud,no-resolve
+  - DOMAIN,example.com,DIRECT
+  - DOMAIN,ads.example,REJECT
+  - DOMAIN,legacy.example,PASS
+  - AND,((DOMAIN,a.example),(NETWORK,UDP)),昆仑 Cloud
+  - MATCH,昆仑 Cloud
+"#;
+        let mut config: serde_yaml_ng::Mapping = serde_yaml_ng::from_str(yaml)?;
+        super::restrict_preferred_route(&mut config, "JP");
+        let route = super::PREFERRED_ROUTE;
+        let rules = config
+            .get("rules")
+            .and_then(|value| value.as_sequence())
+            .map(|rules| rules.iter().filter_map(|rule| rule.as_str()).collect::<Vec<_>>())
+            .unwrap_or_default();
+        assert_eq!(
+            rules,
+            vec![
+                format!("DOMAIN-KEYWORD,google,{route}"),
+                format!("IP-CIDR,91.108.4.0/22,{route},no-resolve"),
+                "DOMAIN,example.com,DIRECT".to_owned(),
+                "DOMAIN,ads.example,REJECT".to_owned(),
+                "DOMAIN,legacy.example,PASS".to_owned(),
+                "AND,((DOMAIN,a.example),(NETWORK,UDP)),昆仑 Cloud".to_owned(),
+                format!("MATCH,{route}"),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn preferred_route_keeps_blocking_match() -> anyhow::Result<()> {
+        let yaml = "proxy-groups:\n  - name: GLOBAL\n    type: select\n    proxies: [DIRECT]\nrules:\n  - MATCH,REJECT\n";
+        let mut config: serde_yaml_ng::Mapping = serde_yaml_ng::from_str(yaml)?;
+        super::restrict_preferred_route(&mut config, "JP");
+        let rules = config
+            .get("rules")
+            .and_then(|value| value.as_sequence())
+            .map(|rules| rules.iter().filter_map(|rule| rule.as_str()).collect::<Vec<_>>())
+            .unwrap_or_default();
+        assert_eq!(rules, vec!["MATCH,REJECT"]);
+        Ok(())
+    }
+
+    #[test]
+    fn retarget_rule_is_idempotent() {
+        let route = super::PREFERRED_ROUTE;
+        let first = match super::retarget_rule("DOMAIN,example.com,昆仑 Cloud", route) {
+            super::Retarget::Changed(rule) => rule,
+            _ => panic!("expected the proxy target to be rewritten"),
+        };
+        assert!(matches!(
+            super::retarget_rule(&first, route),
+            super::Retarget::Unchanged
+        ));
     }
 }

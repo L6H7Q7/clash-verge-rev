@@ -123,6 +123,12 @@ export const commands = {
   validateDnsConfig: () =>
     __TAURI_INVOKE<ValidationOutcome>('validate_dns_config'),
   getClashLogs: () => __TAURI_INVOKE<string[]>('get_clash_logs'),
+  /**  Nodes the manual connection picker may offer for the active profile. */
+  getConnectNodeCandidates: () =>
+    __TAURI_INVOKE<string[]>('get_connect_node_candidates'),
+  /**  Pin the node for the next manual connection; `None` clears the pending choice. */
+  setConnectNode: (node: string | null) =>
+    __TAURI_INVOKE<void>('set_connect_node', { node }),
   /**  获取Verge配置 */
   getVergeConfig: () => __TAURI_INVOKE<IVerge_Serialize>('get_verge_config'),
   /**  修改Verge配置 */
@@ -383,6 +389,8 @@ export type IVerge_Deserialize = {
   auto_connect_at_launch?: boolean | null
   auto_connect_use_tun?: boolean | null
   preferred_regions?: string[] | null
+  /**  User-arranged region order for node lists; region codes such as "HK", "JP". */
+  region_order?: string[] | null
   enable_silent_start?: boolean | null
   enable_system_proxy?: boolean | null
   enable_proxy_guard?: boolean | null
@@ -477,6 +485,8 @@ export type IVerge_Serialize = {
   auto_connect_at_launch?: boolean | null
   auto_connect_use_tun?: boolean | null
   preferred_regions?: string[] | null
+  /**  User-arranged region order for node lists; region codes such as "HK", "JP". */
+  region_order?: string[] | null
   enable_silent_start: boolean | null
   enable_system_proxy: boolean | null
   enable_proxy_guard: boolean | null
